@@ -1,4 +1,4 @@
-"""Prueba de migraciones Alembic 0001 y 0002 (upgrade/downgrade) sobre SQLite."""
+"""Prueba de migraciones Alembic 0001, 0002 y 0003 (upgrade/downgrade) sobre SQLite."""
 from pathlib import Path
 
 from alembic import command
@@ -28,8 +28,16 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch) -> None:
             "fdc_analyses",
             "defense_sessions",
             "defense_turns",
+            "human_jury_evaluations",
         }.issubset(tables)
         engine.dispose()
+
+        command.downgrade(cfg, "0002")
+        engine_0002 = create_engine(db_url)
+        tables_0002 = set(inspect(engine_0002).get_table_names())
+        assert {"defense_sessions", "defense_turns"}.issubset(tables_0002)
+        assert "human_jury_evaluations" not in tables_0002
+        engine_0002.dispose()
 
         command.downgrade(cfg, "0001")
         engine_mid = create_engine(db_url)

@@ -5,8 +5,9 @@ import ZonaAvisos from "./components/ZonaAvisos";
 import { Button } from "@/presentation/components/ui";
 import DefenseRoomPage from "@/presentation/pages/DefenseRoomPage";
 import FdcIngestionPage from "@/presentation/pages/FdcIngestionPage";
+import HistoryAndValidationPage from "@/presentation/pages/HistoryAndValidationPage";
 
-/* Navegación por hash (#/fdc, #/defense, #/legacy, #/sala?s=<id>). */
+/* Navegación por hash (#/fdc, #/defense, #/history, #/legacy, #/sala?s=<id>). */
 export function vistaActual() {
   const hash = window.location.hash || "";
   if (hash.startsWith("#/sala")) {
@@ -19,8 +20,18 @@ export function vistaActual() {
     const params = new URLSearchParams(query);
     return {
       vista: "defense",
+      sessionId: params.get("session"),
       fdcDocumentId: params.get("fdc"),
       juryProfile: params.get("jury"),
+    };
+  }
+  if (hash.startsWith("#/history")) {
+    const query = hash.split("?")[1] || "";
+    const params = new URLSearchParams(query);
+    return {
+      vista: "history",
+      evaluateSessionId: params.get("evaluate"),
+      initialTab: params.get("tab") === "concordance" ? "concordance" : "history",
     };
   }
   if (hash.startsWith("#/legacy")) {
@@ -69,6 +80,13 @@ export default function App() {
             </Button>
             <Button
               size="sm"
+              variant={ruta.vista === "history" ? "primary" : "ghost"}
+              onClick={() => navegar("#/history")}
+            >
+              Módulo 3 · Historial y Validación
+            </Button>
+            <Button
+              size="sm"
               variant={isLegacy ? "secondary" : "ghost"}
               onClick={() => navegar("#/legacy")}
             >
@@ -84,12 +102,25 @@ export default function App() {
         <Landing />
       ) : ruta.vista === "defense" ? (
         <DefenseRoomPage
-          key={`${ruta.fdcDocumentId || "active"}-${ruta.juryProfile || "default"}`}
+          key={`${ruta.sessionId || "active"}-${ruta.fdcDocumentId || "none"}-${ruta.juryProfile || "default"}`}
           initialParams={{
+            sessionId: ruta.sessionId,
             fdcDocumentId: ruta.fdcDocumentId,
             juryProfile: ruta.juryProfile,
           }}
           onBackToFdc={() => navegar("#/fdc")}
+          onOpenHumanValidation={(sid) =>
+            navegar(`#/history?evaluate=${encodeURIComponent(sid)}`)
+          }
+        />
+      ) : ruta.vista === "history" ? (
+        <HistoryAndValidationPage
+          key={`${ruta.evaluateSessionId || "list"}-${ruta.initialTab}`}
+          initialEvaluateSessionId={ruta.evaluateSessionId}
+          initialTab={ruta.initialTab}
+          onOpenDefenseSession={(sid) =>
+            navegar(`#/defense?session=${encodeURIComponent(sid)}`)
+          }
         />
       ) : (
         <FdcIngestionPage

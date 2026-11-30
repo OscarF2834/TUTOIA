@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.application.facades.fdc_ingestion_facade import FdcIngestionFacade
 from app.application.facades.sustentacion_facade import SustentacionFacade
+from app.application.facades.validation_history_facade import ValidationHistoryFacade
 from app.core.container import Container
 
 
@@ -39,3 +40,11 @@ def get_defense_facade(
 ) -> SustentacionFacade:
     """Provee SustentacionFacade acoplada a la sesión de la petición."""
     return container.defense_facade(session)
+
+
+def get_validation_facade(
+    container: Container = Depends(get_container),
+    session: Session = Depends(get_db_session),
+) -> ValidationHistoryFacade:
+    """Provee ValidationHistoryFacade acoplada a la sesión de la petición."""
+    return container.validation_facade(session)

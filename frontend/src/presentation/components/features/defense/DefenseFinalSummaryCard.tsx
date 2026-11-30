@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Award,
   CheckCircle2,
+  ClipboardCheck,
   FileDown,
   FileText,
   RotateCcw,
@@ -21,6 +22,7 @@ export interface DefenseFinalSummaryCardProps {
   onExportActa: (format: ActaExportFormat) => void;
   onReplayClosing: () => void;
   onStartNewDefense: () => void;
+  onOpenHumanValidation?: (sessionId: string) => void;
 }
 
 export function DefenseFinalSummaryCard({
@@ -31,6 +33,7 @@ export function DefenseFinalSummaryCard({
   onExportActa,
   onReplayClosing,
   onStartNewDefense,
+  onOpenHumanValidation,
 }: DefenseFinalSummaryCardProps) {
   const summary = session.finalSummary;
   if (!summary || session.overallScore === null) return null;
@@ -88,15 +91,28 @@ export function DefenseFinalSummaryCard({
                 Descargar acta Word (.docx)
               </Button>
             </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="md"
-              onClick={onStartNewDefense}
-              leftIcon={<RotateCcw className="h-4 w-4" />}
-            >
-              Iniciar nueva sustentación
-            </Button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {onOpenHumanValidation && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  onClick={() => onOpenHumanValidation(session.sessionId)}
+                  leftIcon={<ClipboardCheck className="h-4 w-4" />}
+                >
+                  Registrar calificación docente
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={onStartNewDefense}
+                leftIcon={<RotateCcw className="h-4 w-4" />}
+              >
+                Iniciar nueva sustentación
+              </Button>
+            </div>
           </div>
         </div>
       }

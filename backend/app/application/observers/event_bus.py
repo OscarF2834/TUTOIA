@@ -10,6 +10,7 @@ from app.domain.events.defense_events import (
     DefenseTurnEvaluatedEvent,
 )
 from app.domain.events.fdc_events import FdcDocumentAnalyzedEvent, FdcIngestionFailedEvent
+from app.domain.events.validation_events import HumanEvaluationRecordedEvent
 
 logger = logging.getLogger("tutoia.events")
 audit_logger = logging.getLogger("tutoia.audit")
@@ -79,4 +80,14 @@ class AuditLogObserver:
             event.session_id,
             event.overall_score,
             event.verdict,
+        )
+
+    def on_human_evaluation_recorded(self, event: HumanEvaluationRecordedEvent) -> None:
+        audit_logger.info(
+            "Evaluación humana registrada | eval=%s | session=%s | role=%s | score=%.2f | verdict=%s",
+            event.evaluation_id,
+            event.session_id,
+            event.evaluator_role,
+            event.weighted_score,
+            event.human_verdict,
         )

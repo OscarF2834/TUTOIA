@@ -17,6 +17,7 @@ function extractErrorMessage(err: unknown): string {
 }
 
 export interface InitialDefenseParams {
+  sessionId?: string | null;
   fdcDocumentId?: string | null;
   juryProfile?: JuryProfile | null;
 }
@@ -134,8 +135,31 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
 
   useEffect(() => {
     mountedRef.current = true;
+    const requestedSessionId = initialParams.sessionId?.trim();
     const requestedFdc = initialParams.fdcDocumentId?.trim();
-    if (requestedFdc) {
+    if (requestedSessionId) {
+      window.history.replaceState(null, "", "#/defense");
+      setIsHydrating(true);
+      setErrorMessage(null);
+      tutoiaApi
+        .getSession(requestedSessionId)
+        .then((loaded) => {
+          if (!mountedRef.current) return;
+          window.sessionStorage.setItem(DEFENSE_SESSION_KEY, loaded.sessionId);
+          window.sessionStorage.setItem(LAST_FDC_KEY, loaded.fdcDocumentId);
+          syncSession(loaded);
+          setIsHydrating(false);
+          void loadFdcMetadata(loaded.fdcDocumentId);
+          if (loaded.state !== "COMPLETED") {
+            void audioRef.current?.speakPrompt(loaded, false, false);
+          }
+        })
+        .catch((err) => {
+          if (!mountedRef.current) return;
+          setIsHydrating(false);
+          setErrorMessage(extractErrorMessage(err));
+        });
+    } else if (requestedFdc) {
       window.history.replaceState(null, "", "#/defense");
       void startSession(requestedFdc, initialParams.juryProfile ?? "ESTANDAR_UTS");
     } else {
@@ -166,7 +190,14 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
     return () => {
       mountedRef.current = false;
     };
-  }, [initialParams.fdcDocumentId, initialParams.juryProfile, loadFdcMetadata, startSession, syncSession]);
+  }, [
+    initialParams.fdcDocumentId,
+    initialParams.juryProfile,
+    initialParams.sessionId,
+    loadFdcMetadata,
+    startSession,
+    syncSession,
+  ]);
 
   const submitTextTurn = useCallback(
     async (text: string): Promise<boolean> => {

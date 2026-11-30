@@ -6,8 +6,17 @@ import type {
   TurnSubmissionResult,
 } from "@/domain/models/defense";
 import type { FdcDocumentResult, FdcUploadRequest } from "@/domain/models/fdc";
+import type { FdcType } from "@/domain/models/fdc";
+import type {
+  ConcordanceReport,
+  CreateHumanEvaluationPayload,
+  DefenseHistoryFilterParams,
+  DefenseHistoryPage,
+  HumanJuryEvaluation,
+} from "@/domain/models/validation";
 import type { IDefenseApi } from "@/domain/ports/defenseApiPort";
 import type { IFdcApiPort } from "@/domain/ports/fdcApiPort";
+import type { IValidationApi } from "@/domain/ports/validationApiPort";
 import { httpRequest, requestBlob, requestBlobWithMeta } from "@/infrastructure/api/httpClient";
 import {
   mapDefenseSessionDtoToDomain,
@@ -19,8 +28,18 @@ import {
   mapFdcResponseDtoToDomain,
   type FdcDocumentResponseDto,
 } from "@/infrastructure/api/mappers/fdcMapper";
+import {
+  mapConcordanceReportDtoToDomain,
+  mapCreateHumanEvaluationToDto,
+  mapDefenseHistoryPageDtoToDomain,
+  mapHumanEvaluationDtoToDomain,
+  type ConcordanceReportResponseDto,
+  type DefenseHistoryResponseDto,
+  type HumanEvaluationResponseDto,
+} from "@/infrastructure/api/mappers/validationMapper";
+import { triggerBrowserFileDownload } from "@/infrastructure/files/browserDownloadAdapter";
 
-export class TutoiaApiFacade implements IFdcApiPort, IDefenseApi {
+export class TutoiaApiFacade implements IFdcApiPort, IDefenseApi, IValidationApi {
   async uploadFdc(request: FdcUploadRequest, signal?: AbortSignal): Promise<FdcDocumentResult> {
     const formData = new FormData();
     formData.append("file", request.file);
@@ -136,6 +155,77 @@ export class TutoiaApiFacade implements IFdcApiPort, IDefenseApi {
       blob,
       filename: match?.[1]?.trim() || fallbackName,
     };
+  }
+
+  async listHistory(
+    params: DefenseHistoryFilterParams = {},
+    signal?: AbortSignal,
+  ): Promise<DefenseHistoryPage> {
+    const qs = new URLSearchParams();
+    if (params.fdcType) qs.set("fdc_type", params.fdcType);
+    if (params.state) qs.set("state", params.state);
+    const cleanQ = params.q?.trim();
+    if (cleanQ) qs.set("q", cleanQ);
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.offset !== undefined) qs.set("offset", String(params.offset));
+    const querySuffix = qs.toString() ? `?${qs.toString()}` : "";
+    const dto = await httpRequest<DefenseHistoryResponseDto>(
+      `/api/v1/validation/history${querySuffix}`,
+      { signal },
+    );
+    return mapDefenseHistoryPageDtoToDomain(dto);
+  }
+
+  async listHumanEvaluations(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<HumanJuryEvaluation[]> {
+    const dtos = await httpRequest<HumanEvaluationResponseDto[]>(
+      `/api/v1/validation/sessions/${encodeURIComponent(sessionId)}/human-evaluations`,
+      { signal },
+    );
+    return dtos.map(mapHumanEvaluationDtoToDomain);
+  }
+
+  async recordHumanEvaluation(
+    sessionId: string,
+    payload: CreateHumanEvaluationPayload,
+    signal?: AbortSignal,
+  ): Promise<HumanJuryEvaluation> {
+    const dto = await httpRequest<HumanEvaluationResponseDto>(
+      `/api/v1/validation/sessions/${encodeURIComponent(sessionId)}/human-evaluations`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(mapCreateHumanEvaluationToDto(payload)),
+        signal,
+      },
+    );
+    return mapHumanEvaluationDtoToDomain(dto);
+  }
+
+  async getConcordanceReport(
+    fdcType?: FdcType,
+    signal?: AbortSignal,
+  ): Promise<ConcordanceReport> {
+    const querySuffix = fdcType ? `?fdc_type=${encodeURIComponent(fdcType)}` : "";
+    const dto = await httpRequest<ConcordanceReportResponseDto>(
+      `/api/v1/validation/concordance${querySuffix}`,
+      { signal },
+    );
+    return mapConcordanceReportDtoToDomain(dto);
+  }
+
+  async downloadConcordanceCsv(fdcType?: FdcType, signal?: AbortSignal): Promise<string> {
+    const querySuffix = fdcType ? `?fdc_type=${encodeURIComponent(fdcType)}` : "";
+    const { blob, contentDisposition } = await requestBlobWithMeta(
+      `/api/v1/validation/concordance/export.csv${querySuffix}`,
+      { method: "GET", signal },
+    );
+    const match = contentDisposition?.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1]?.trim() || "tutoia_concordancia.csv";
+    triggerBrowserFileDownload(blob, filename);
+    return filename;
   }
 }
 

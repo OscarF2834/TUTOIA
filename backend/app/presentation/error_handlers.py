@@ -28,6 +28,7 @@ from app.domain.exceptions.fdc_exceptions import (
     UnsupportedDocumentFormatError,
     UnsupportedFdcTypeError,
 )
+from app.domain.exceptions.validation_exceptions import InvalidHumanEvaluationError
 
 _EXCEPTION_STATUS_MAP: dict[type[FdcDomainError], int] = {
     EmptyDocumentError: 422,
@@ -51,6 +52,7 @@ _EXCEPTION_STATUS_MAP: dict[type[FdcDomainError], int] = {
     UnintelligibleAudioError: 422,
     TranscriptTooShortError: 422,
     InvalidSpeechInputError: 422,
+    InvalidHumanEvaluationError: 422,
 }
 
 

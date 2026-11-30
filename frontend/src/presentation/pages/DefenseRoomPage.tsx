@@ -20,9 +20,14 @@ import {
 export interface DefenseRoomPageProps {
   initialParams?: InitialDefenseParams;
   onBackToFdc: () => void;
+  onOpenHumanValidation?: (sessionId: string) => void;
 }
 
-export default function DefenseRoomPage({ initialParams, onBackToFdc }: DefenseRoomPageProps) {
+export default function DefenseRoomPage({
+  initialParams,
+  onBackToFdc,
+  onOpenHumanValidation,
+}: DefenseRoomPageProps) {
   const {
     session,
     fdcDocument,
@@ -253,6 +258,7 @@ export default function DefenseRoomPage({ initialParams, onBackToFdc }: DefenseR
                   onExportActa={(format) => void exportActa(format)}
                   onReplayClosing={repeatQuestion}
                   onStartNewDefense={resetDefenseSession}
+                  onOpenHumanValidation={onOpenHumanValidation}
                 />
               )}
 

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.application.facades.fdc_ingestion_facade import FdcIngestionFacade
 from app.application.facades.sustentacion_facade import SustentacionFacade
+from app.application.facades.validation_history_facade import ValidationHistoryFacade
 from app.application.observers.event_bus import AuditLogObserver, InMemoryEventBus
 from app.application.pipelines.fdc_ingestion.base_handler import IngestionHandler
 from app.application.pipelines.fdc_ingestion.fdc_structure_handler import FdcStructureHandler
@@ -12,10 +13,14 @@ from app.application.pipelines.fdc_ingestion.mime_extension_handler import MimeE
 from app.application.pipelines.fdc_ingestion.size_integrity_handler import SizeIntegrityHandler
 from app.application.pipelines.fdc_ingestion.text_readability_handler import TextReadabilityHandler
 from app.application.use_cases.create_defense_session import CreateDefenseSessionUseCase
+from app.application.use_cases.export_concordance_csv import ExportConcordanceCsvUseCase
 from app.application.use_cases.export_defense_acta import ExportDefenseActaUseCase
+from app.application.use_cases.get_concordance_report import GetConcordanceReportUseCase
 from app.application.use_cases.get_defense_session import GetDefenseSessionUseCase
 from app.application.use_cases.get_fdc_analysis import GetFdcAnalysisUseCase
 from app.application.use_cases.ingest_and_analyze_fdc import IngestAndAnalyzeFdcUseCase
+from app.application.use_cases.list_defense_history import ListDefenseHistoryUseCase
+from app.application.use_cases.record_human_evaluation import RecordHumanEvaluationUseCase
 from app.application.use_cases.submit_defense_turn import SubmitDefenseTurnUseCase
 from app.application.use_cases.synthesize_aura_speech import SynthesizeAuraSpeechUseCase
 from app.core.settings import Settings
@@ -25,6 +30,7 @@ from app.domain.events.defense_events import (
     DefenseTurnEvaluatedEvent,
 )
 from app.domain.events.fdc_events import FdcDocumentAnalyzedEvent, FdcIngestionFailedEvent
+from app.domain.events.validation_events import HumanEvaluationRecordedEvent
 from app.domain.ports.acta_builder_port import ActaBuilderFactoryPort
 from app.domain.ports.ai_fdc_analyzer_port import AiFdcAnalyzerPort
 from app.domain.ports.defense_ai_ports import (
@@ -53,6 +59,9 @@ from app.infrastructure.db.repositories.sqlalchemy_fdc_repositories import (
     SqlAlchemyFdcDocumentRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyUnitOfWork,
+)
+from app.infrastructure.db.repositories.sqlalchemy_validation_repository import (
+    SqlAlchemyValidationRepository,
 )
 from app.infrastructure.db.session import build_engine
 from app.infrastructure.storage.local_file_storage import LocalFileStorage
@@ -169,6 +178,7 @@ class Container:
         bus.subscribe(DefenseSessionCreatedEvent, audit.on_defense_created)
         bus.subscribe(DefenseTurnEvaluatedEvent, audit.on_defense_turn)
         bus.subscribe(DefenseSessionCompletedEvent, audit.on_defense_completed)
+        bus.subscribe(HumanEvaluationRecordedEvent, audit.on_human_evaluation_recorded)
         return bus
 
     def init_db(self) -> None:
@@ -258,4 +268,25 @@ class Container:
                 rubric_provider=self.rubric_provider,
                 builder_factory=self.acta_builder_factory,
             ),
+        )
+
+    def validation_facade(self, session: Session) -> ValidationHistoryFacade:
+        """Construye ValidationHistoryFacade del Módulo 3B acoplada a la sesión."""
+        defense_repo = SqlAlchemyDefenseRepository(session)
+        validation_repo = SqlAlchemyValidationRepository(session)
+        uow = SqlAlchemyUnitOfWork(session)
+        get_concordance_uc = GetConcordanceReportUseCase(
+            validation_repo=validation_repo, rubric_provider=self.rubric_provider,
+        )
+        return ValidationHistoryFacade(
+            list_history_uc=ListDefenseHistoryUseCase(defense_repo=defense_repo, validation_repo=validation_repo),
+            record_eval_uc=RecordHumanEvaluationUseCase(
+                defense_repo=defense_repo,
+                validation_repo=validation_repo,
+                rubric_provider=self.rubric_provider,
+                uow=uow,
+                event_bus=self.event_bus,
+            ),
+            get_concordance_uc=get_concordance_uc,
+            export_csv_uc=ExportConcordanceCsvUseCase(get_concordance_uc=get_concordance_uc),
         )
