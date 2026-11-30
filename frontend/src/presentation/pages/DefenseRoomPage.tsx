@@ -7,7 +7,7 @@ import {
   JURY_PROFILE_OPTIONS,
 } from "@/domain/rules/defenseRules";
 import { FDC_TYPE_LABELS, getGapAxisLabel } from "@/domain/rules/fdcFileRules";
-import { AuraJarvisCore } from "@/presentation/components/features/defense/AuraJarvisCore";
+import { AuraLiveOrb } from "@/presentation/components/features/defense/AuraLiveOrb";
 import { DefenseControlsBar } from "@/presentation/components/features/defense/DefenseControlsBar";
 import { DefenseFinalSummaryCard } from "@/presentation/components/features/defense/DefenseFinalSummaryCard";
 import { DefenseTranscriptPanel } from "@/presentation/components/features/defense/DefenseTranscriptPanel";
@@ -75,15 +75,15 @@ export default function DefenseRoomPage({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <div className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm">
-              <GraduationCap className="h-6 w-6" aria-hidden="true" />
+      <div className="mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-5">
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3.5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm">
+              <GraduationCap className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+                <h1 className="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">
                   Sala de Sustentación Oral · AURA
                 </h1>
                 <Badge variant="brand" size="sm">
@@ -95,7 +95,7 @@ export default function DefenseRoomPage({
                   </Badge>
                 )}
               </div>
-              <p className="text-sm text-slate-600">
+              <p className="text-xs text-slate-600 sm:text-sm">
                 {fdcDocument
                   ? `${fdcDocument.project.title} (${FDC_TYPE_LABELS[fdcDocument.fdcType]})`
                   : "Simulación evaluativa con Gemini Dialog, Gemini TTS y Gemini Transcribe."}
@@ -117,7 +117,7 @@ export default function DefenseRoomPage({
         {errorMessage && (
           <div
             role="alert"
-            className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+            className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
             <span>{errorMessage}</span>
@@ -181,93 +181,93 @@ export default function DefenseRoomPage({
         )}
 
         {!isHydrating && !isCreating && session && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="space-y-5 lg:col-span-5">
-              <AuraJarvisCore
-                state={visualState}
-                audioLevel={audioLevel}
-                frequencyBins={frequencyBins}
-                statusLabel={DEFENSE_STATE_LABELS[visualState]}
-                subLabel={
-                  session.state === "COMPLETED"
-                    ? "Evaluación consolidada lista"
-                    : `Eje actual: ${currentAxisLabel}`
-                }
-              />
+          <div className="space-y-6">
+            <section className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
+              <div className="flex flex-col justify-between gap-4 lg:col-span-7">
+                {session.state === "COMPLETED" ? (
+                  <DefenseFinalSummaryCard
+                    session={session}
+                    isAuraSpeaking={isAuraSpeaking}
+                    exportingFormat={exportingFormat}
+                    exportError={exportError}
+                    onExportActa={(format) => void exportActa(format)}
+                    onReplayClosing={repeatQuestion}
+                    onStartNewDefense={resetDefenseSession}
+                    onOpenHumanValidation={onOpenHumanValidation}
+                  />
+                ) : (
+                  <>
+                    <Card
+                      title={`Pregunta activa · ${currentAxisLabel}`}
+                      subtitle={
+                        currentQuestion?.sourceSection
+                          ? `Referencia documental: ${currentQuestion.sourceSection}`
+                          : undefined
+                      }
+                      headerAction={
+                        session.isFollowUpPending ? (
+                          <Badge variant="warning" size="sm">
+                            Contrapregunta
+                          </Badge>
+                        ) : (
+                          <Badge variant="info" size="sm">
+                            AURA
+                          </Badge>
+                        )
+                      }
+                    >
+                      <div className="flex items-start gap-3 text-base font-medium leading-relaxed text-slate-900 sm:text-lg">
+                        <Bot className="mt-1 h-5 w-5 shrink-0 text-sky-700" aria-hidden="true" />
+                        <p>{session.activeQuestionText}</p>
+                      </div>
+                    </Card>
 
-              <Card
-                title={
-                  session.state === "COMPLETED"
-                    ? "Cierre de AURA"
-                    : `Pregunta activa · ${currentAxisLabel}`
-                }
-                subtitle={
-                  session.state !== "COMPLETED" && currentQuestion?.sourceSection
-                    ? `Referencia documental: ${currentQuestion.sourceSection}`
-                    : undefined
-                }
-                headerAction={
-                  session.isFollowUpPending ? (
-                    <Badge variant="warning" size="sm">
-                      Contrapregunta
-                    </Badge>
-                  ) : (
-                    <Badge variant="info" size="sm">
-                      AURA
-                    </Badge>
-                  )
-                }
-              >
-                <div className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-800">
-                  <Bot className="mt-1 h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
-                  <p>{session.activeQuestionText}</p>
-                </div>
-              </Card>
+                    <DefenseControlsBar
+                      state={visualState}
+                      currentQuestionIndex={session.currentQuestionIndex}
+                      totalQuestions={session.totalQuestions}
+                      isFollowUpPending={session.isFollowUpPending}
+                      isRecording={isRecording}
+                      isSubmitting={isSubmittingTurn}
+                      isAuraSpeaking={isAuraSpeaking}
+                      needsPlayGesture={needsPlayGesture}
+                      elapsedSeconds={elapsedSeconds}
+                      hasSpoken={hasSpoken}
+                      silenceCountdownMs={silenceCountdownMs}
+                      autoSubmitOnSilence={autoSubmitOnSilence}
+                      onStartMic={startMic}
+                      onStopAndSubmitMic={stopAndSubmitMic}
+                      onRestartMic={restartMic}
+                      onToggleAutoSubmit={toggleAutoSubmit}
+                      onRepeatQuestion={repeatQuestion}
+                      onSubmitText={submitTextTurn}
+                    />
+                  </>
+                )}
+              </div>
 
-              {session.state !== "COMPLETED" && (
-                <DefenseControlsBar
+              <div className="lg:col-span-5">
+                <AuraLiveOrb
                   state={visualState}
-                  currentQuestionIndex={session.currentQuestionIndex}
-                  totalQuestions={session.totalQuestions}
-                  isFollowUpPending={session.isFollowUpPending}
-                  isRecording={isRecording}
-                  isSubmitting={isSubmittingTurn}
-                  isAuraSpeaking={isAuraSpeaking}
-                  needsPlayGesture={needsPlayGesture}
-                  elapsedSeconds={elapsedSeconds}
-                  hasSpoken={hasSpoken}
-                  silenceCountdownMs={silenceCountdownMs}
-                  autoSubmitOnSilence={autoSubmitOnSilence}
-                  onStartMic={startMic}
-                  onStopAndSubmitMic={stopAndSubmitMic}
-                  onRestartMic={restartMic}
-                  onToggleAutoSubmit={toggleAutoSubmit}
-                  onRepeatQuestion={repeatQuestion}
-                  onSubmitText={submitTextTurn}
+                  audioLevel={audioLevel}
+                  frequencyBins={frequencyBins}
+                  statusLabel={DEFENSE_STATE_LABELS[visualState]}
+                  subLabel={
+                    session.state === "COMPLETED"
+                      ? "Evaluación consolidada lista"
+                      : `Eje actual: ${currentAxisLabel}`
+                  }
                 />
-              )}
-            </div>
+              </div>
+            </section>
 
-            <div className="space-y-5 lg:col-span-7">
-              {session.state === "COMPLETED" && (
-                <DefenseFinalSummaryCard
-                  session={session}
-                  isAuraSpeaking={isAuraSpeaking}
-                  exportingFormat={exportingFormat}
-                  exportError={exportError}
-                  onExportActa={(format) => void exportActa(format)}
-                  onReplayClosing={repeatQuestion}
-                  onStartNewDefense={resetDefenseSession}
-                  onOpenHumanValidation={onOpenHumanValidation}
-                />
-              )}
-
+            <section className="w-full">
               <DefenseTranscriptPanel
                 turns={session.turns}
                 state={visualState}
                 fdcType={fdcType}
               />
-            </div>
+            </section>
           </div>
         )}
       </div>
