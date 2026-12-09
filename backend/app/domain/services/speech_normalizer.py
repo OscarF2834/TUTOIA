@@ -45,6 +45,7 @@ _TERMS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bLLM\b"), "ele ele eme"),
     (re.compile(r"\bIA\b"), "í a"),
     (re.compile(r"\bFCNI\b"), "efe ce ene i"),
+    (re.compile(r"\bPDF\b"), "pe de efe"),
 )
 
 

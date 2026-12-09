@@ -129,6 +129,7 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
     async (fdcDocumentId: string, juryProfile: JuryProfile) => {
       audioRef.current?.unlockAudio();
       audioRef.current?.stopAll();
+      audioRef.current?.clearVoiceInfo();
       setIsCreating(true);
       setPendingAudioTurn(null);
       setFallbackNotice(null);
@@ -241,6 +242,7 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
 
   const resetDefenseSession = useCallback(() => {
     audio.stopAll();
+    audio.clearVoiceInfo();
     window.sessionStorage.removeItem(DEFENSE_SESSION_KEY);
     setPendingAudioTurn(null);
     setFallbackNotice(null);
@@ -281,6 +283,7 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
     needsPlayGesture: audio.needsPlayGesture,
     isRecording: audio.isRecording,
     autoSubmitOnSilence: audio.autoSubmitOnSilence,
+    voiceInfo: audio.voiceInfo,
     audioLevel: audio.telemetry.audioLevel,
     frequencyBins: audio.telemetry.frequencyBins,
     elapsedSeconds: audio.telemetry.elapsedSeconds,

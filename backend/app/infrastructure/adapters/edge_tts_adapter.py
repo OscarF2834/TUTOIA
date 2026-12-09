@@ -83,6 +83,20 @@ class EdgeTtsAdapter:
             return pool.submit(asyncio.run, coro).result()
 
 
+def _classify_tts_fallback_reason(exc: Exception) -> str:
+    """Clasifica el fallo del TTS primario en un código ASCII breve para cabecera HTTP."""
+    detail = f"{exc} {getattr(exc, 'context', '')}".lower()
+    if any(m in detail for m in ("timeout", "timed out", "504", "presupuesto", "deadline")):
+        return "timeout"
+    if any(m in detail for m in ("503", "high demand", "unavailable", "overloaded")):
+        return "high_demand"
+    if any(m in detail for m in ("429", "quota", "rate limit", "resource_exhausted")):
+        return "quota"
+    if any(m in detail for m in ("connection", "network", "dns", "ssl", "connect")):
+        return "network"
+    return "provider_error"
+
+
 class FallbackTtsAdapter:
     """Decorador que intenta el proveedor TTS primario y cae al secundario si falla."""
 
@@ -117,4 +131,10 @@ class FallbackTtsAdapter:
                     context={"error_type": type(exc).__name__, "reason": str(exc)},
                 ) from exc
             logger.info("Activando proveedor TTS de respaldo: %s", self._secondary_name)
-            return self._secondary.synthesize(text)
+            fallback_audio = self._secondary.synthesize(text)
+            return SynthesizedAudio(
+                audio_bytes=fallback_audio.audio_bytes,
+                mime_type=fallback_audio.mime_type,
+                model_used=fallback_audio.model_used,
+                fallback_reason=_classify_tts_fallback_reason(exc),
+            )

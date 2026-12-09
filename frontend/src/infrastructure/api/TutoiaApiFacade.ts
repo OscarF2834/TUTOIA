@@ -3,6 +3,7 @@ import type {
   CreateDefenseSessionRequest,
   DefenseSession,
   DownloadedActaFile,
+  SynthesizedSpeechPayload,
   TurnSubmissionResult,
 } from "@/domain/models/defense";
 import type { FdcDocumentResult, FdcUploadRequest } from "@/domain/models/fdc";
@@ -17,7 +18,11 @@ import type {
 import type { IDefenseApi } from "@/domain/ports/defenseApiPort";
 import type { IFdcApiPort } from "@/domain/ports/fdcApiPort";
 import type { IValidationApi } from "@/domain/ports/validationApiPort";
-import { httpRequest, requestBlob, requestBlobWithMeta } from "@/infrastructure/api/httpClient";
+import {
+  httpRequest,
+  requestBlobWithHeaders,
+  requestBlobWithMeta,
+} from "@/infrastructure/api/httpClient";
 import {
   mapDefenseSessionDtoToDomain,
   mapTurnSubmissionDtoToDomain,
@@ -93,14 +98,26 @@ export class TutoiaApiFacade implements IFdcApiPort, IDefenseApi, IValidationApi
     return mapDefenseSessionDtoToDomain(dto);
   }
 
-  async synthesizeSpeech(sessionId: string, text?: string, signal?: AbortSignal): Promise<Blob> {
+  async synthesizeSpeech(
+    sessionId: string,
+    text?: string,
+    signal?: AbortSignal,
+  ): Promise<SynthesizedSpeechPayload> {
     const cleanText = text?.trim();
-    return requestBlob(`/api/v1/defense/sessions/${encodeURIComponent(sessionId)}/tts`, {
-      method: "POST",
-      headers: cleanText ? { "Content-Type": "application/json" } : undefined,
-      body: cleanText ? JSON.stringify({ text: cleanText }) : undefined,
-      signal,
-    });
+    const { blob, headers } = await requestBlobWithHeaders(
+      `/api/v1/defense/sessions/${encodeURIComponent(sessionId)}/tts`,
+      {
+        method: "POST",
+        headers: cleanText ? { "Content-Type": "application/json" } : undefined,
+        body: cleanText ? JSON.stringify({ text: cleanText }) : undefined,
+        signal,
+      },
+    );
+    return {
+      blob,
+      modelUsed: headers.get("X-Tutoia-Tts-Model") ?? "",
+      fallbackReason: headers.get("X-Tutoia-Tts-Fallback-Reason"),
+    };
   }
 
   async submitAudioTurn(

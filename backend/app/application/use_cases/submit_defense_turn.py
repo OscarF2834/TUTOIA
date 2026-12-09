@@ -16,7 +16,11 @@ from app.domain.entities.defense_session import (
     FinalDefenseSummary,
     TurnRubricEvaluation,
 )
-from app.domain.entities.rubric import compute_weighted_score, resolve_uts_verdict
+from app.domain.entities.rubric import (
+    build_defense_closing_message,
+    compute_weighted_score,
+    resolve_uts_verdict,
+)
 from app.domain.events.defense_events import (
     DefenseSessionCompletedEvent,
     DefenseTurnEvaluatedEvent,
@@ -253,10 +257,11 @@ class SubmitDefenseTurnUseCase:
             averages[crit.code] = round(sum(vals) / len(vals), 2) if vals else 0.0
         overall = compute_weighted_score(averages, rubric)
         verdict = resolve_uts_verdict(overall)
-        closing = (
-            f"Excelente cierre, {student_name}. Han concluido su sustentación ante AURA. Su calificación consolidada preliminar es {overall:.2f} sobre 5.00, correspondiente al concepto {verdict.value}."
-            if is_team
-            else f"Excelente cierre, {student_name}. Has concluido tu sustentación ante AURA. Tu calificación consolidada preliminar es {overall:.2f} sobre 5.00, correspondiente al concepto {verdict.value}."
+        closing = build_defense_closing_message(
+            verdict=verdict,
+            overall_score=overall,
+            student_name=student_name,
+            is_team=is_team,
         )
         summary = FinalDefenseSummary(
             verdict=verdict,

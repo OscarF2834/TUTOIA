@@ -83,6 +83,17 @@ export async function requestBlob(url: string, options: RequestInit = {}): Promi
   return await response.blob();
 }
 
+export async function requestBlobWithHeaders(
+  url: string,
+  options: RequestInit = {},
+): Promise<{ blob: Blob; headers: Headers }> {
+  const response = await executeFetch(url, options);
+  return {
+    blob: await response.blob(),
+    headers: response.headers,
+  };
+}
+
 export async function requestBlobWithMeta(
   url: string,
   options: RequestInit = {},

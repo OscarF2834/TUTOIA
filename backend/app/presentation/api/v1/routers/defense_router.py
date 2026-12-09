@@ -86,13 +86,16 @@ async def synthesize_aura_speech(
         session_id,
         payload.text if payload else None,
     )
+    headers = {
+        "X-Tutoia-Tts-Model": audio.model_used,
+        "Access-Control-Expose-Headers": "X-Tutoia-Tts-Model, X-Tutoia-Tts-Fallback-Reason",
+    }
+    if audio.fallback_reason:
+        headers["X-Tutoia-Tts-Fallback-Reason"] = audio.fallback_reason
     return Response(
         content=audio.audio_bytes,
         media_type=audio.mime_type,
-        headers={
-            "X-Tutoia-Tts-Model": audio.model_used,
-            "Access-Control-Expose-Headers": "X-Tutoia-Tts-Model",
-        },
+        headers=headers,
     )
 
 

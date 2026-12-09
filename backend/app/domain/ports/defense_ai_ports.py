@@ -69,6 +69,7 @@ class SynthesizedAudio:
     audio_bytes: bytes
     mime_type: str
     model_used: str
+    fallback_reason: str | None = None
 
 
 @dataclass(frozen=True)

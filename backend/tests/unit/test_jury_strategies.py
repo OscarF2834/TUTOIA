@@ -3,7 +3,13 @@ import pytest
 
 from app.domain.entities.defense_enums import JuryProfile, Verdict
 from app.domain.entities.fdc_document import FdcType
-from app.domain.entities.rubric import RubricCriterion, RubricDefinition, compute_weighted_score, resolve_uts_verdict
+from app.domain.entities.rubric import (
+    RubricCriterion,
+    RubricDefinition,
+    build_defense_closing_message,
+    compute_weighted_score,
+    resolve_uts_verdict,
+)
 from app.domain.exceptions.defense_exceptions import UnsupportedJuryProfileError
 from app.domain.factories.jury_strategy_factory import JuryStrategyFactory
 from app.domain.strategies.defense_stage_policy import resolve_defense_stage_policy
@@ -96,3 +102,41 @@ def test_rubric_weighted_score_and_uts_verdict_thresholds() -> None:
     assert resolve_uts_verdict(3.0) == Verdict.APROBADO
     assert resolve_uts_verdict(2.99) == Verdict.APLAZADO
     assert resolve_uts_verdict(1.0) == Verdict.NO_APROBADO
+
+
+def test_build_defense_closing_message_includes_score_verdict_and_next_steps() -> None:
+    approved_team = build_defense_closing_message(
+        verdict=Verdict.APROBADO,
+        overall_score=3.96,
+        student_name="Pedro y Oscar",
+        is_team=True,
+    )
+    assert "Pedro y Oscar" in approved_team
+    assert "3.96 sobre 5.00" in approved_team
+    assert "APROBADO" in approved_team
+    assert "PDF o Word" in approved_team
+    assert "jurado docente UTS" in approved_team
+    assert "oportunidades de mejora" in approved_team
+
+    deferred_solo = build_defense_closing_message(
+        verdict=Verdict.APLAZADO,
+        overall_score=2.45,
+        student_name="Laura",
+        is_team=False,
+    )
+    assert "Laura" in deferred_solo
+    assert "2.45 sobre 5.00" in deferred_solo
+    assert "APLAZADO" in deferred_solo
+    assert "director" in deferred_solo
+    assert "PDF o Word" in deferred_solo
+
+    rejected_solo = build_defense_closing_message(
+        verdict=Verdict.NO_APROBADO,
+        overall_score=0.95,
+        student_name="Carlos",
+        is_team=False,
+    )
+    assert "0.95 sobre 5.00" in rejected_solo
+    assert "NO APROBADO" in rejected_solo
+    assert "NO_APROBADO" not in rejected_solo
+    assert "jurado docente UTS" in rejected_solo

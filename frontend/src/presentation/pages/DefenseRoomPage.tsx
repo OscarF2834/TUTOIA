@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { AlertCircle, ArrowLeft, Bot, GraduationCap, Info, Play } from "lucide-react";
+import { AlertCircle, ArrowLeft, Bot, GraduationCap, Info, Play, Volume2 } from "lucide-react";
 import type { DefenseState, JuryProfile } from "@/domain/models/defense";
 import {
   DEFENSE_STATE_LABELS,
   JURY_PROFILE_LABELS,
   JURY_PROFILE_OPTIONS,
+  resolveVoiceStatusMeta,
 } from "@/domain/rules/defenseRules";
 import { FDC_TYPE_LABELS, getGapAxisLabel } from "@/domain/rules/fdcFileRules";
 import { AuraLiveOrb } from "@/presentation/components/features/defense/AuraLiveOrb";
@@ -43,6 +44,7 @@ export default function DefenseRoomPage({
     needsPlayGesture,
     isRecording,
     autoSubmitOnSilence,
+    voiceInfo,
     audioLevel,
     frequencyBins,
     elapsedSeconds,
@@ -78,6 +80,7 @@ export default function DefenseRoomPage({
   const currentAxisLabel = currentQuestion
     ? getGapAxisLabel(currentQuestion.thematicAxis, fdcType)
     : "Sustentación oral";
+  const voiceMeta = resolveVoiceStatusMeta(voiceInfo);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -98,6 +101,11 @@ export default function DefenseRoomPage({
                 {session && (
                   <Badge variant="info" size="sm">
                     {JURY_PROFILE_LABELS[session.juryProfile]}
+                  </Badge>
+                )}
+                {session && voiceMeta && (
+                  <Badge variant={voiceMeta.badgeVariant} size="sm" dot>
+                    {voiceMeta.badgeLabel}
                   </Badge>
                 )}
               </div>
@@ -137,6 +145,16 @@ export default function DefenseRoomPage({
           >
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
             <span>{fallbackNotice}</span>
+          </div>
+        )}
+
+        {voiceMeta?.notice && (
+          <div
+            role="status"
+            className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs font-medium text-amber-950"
+          >
+            <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <span>{voiceMeta.notice}</span>
           </div>
         )}
 

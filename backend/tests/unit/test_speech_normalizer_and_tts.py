@@ -263,3 +263,39 @@ def test_container_builds_tts_chain_for_gemini_and_edge_modes(tmp_path: Path) ->
     assert isinstance(edge_chain, FallbackTtsAdapter)
     assert edge_chain._primary_name == "edge"
     assert edge_chain._secondary_name == "gemini"
+
+
+@pytest.mark.parametrize(
+    ("error_msg", "expected_reason"),
+    [
+        ("503 high demand", "high_demand"),
+        ("Presupuesto de tiempo de Gemini TTS agotado", "timeout"),
+        ("429 resource_exhausted", "quota"),
+        ("Connection error while calling host", "network"),
+    ],
+)
+def test_fallback_tts_adapter_propagates_reason_code(error_msg: str, expected_reason: str) -> None:
+    class _Broken:
+        def synthesize(self, _text: str):
+            raise AiProviderUnavailableError(error_msg)
+
+    class _Edge:
+        def synthesize(self, _text: str):
+            return SimpleNamespace(audio_bytes=b"MP3", mime_type="audio/mpeg", model_used="edge-tts:es-CO-SalomeNeural")
+
+    out = FallbackTtsAdapter(_Broken(), _Edge(), "gemini", "edge").synthesize("Hola.")
+    assert out.model_used == "edge-tts:es-CO-SalomeNeural"
+    assert out.fallback_reason == expected_reason
+
+
+def test_normalize_speech_text_handles_closing_message_with_pdf_and_grade() -> None:
+    closing = (
+        "Excelente cierre, Pedro y Oscar. Su calificación preliminar es 3.96 sobre 5.00, "
+        "correspondiente al concepto APROBADO. Descarguen el acta oficial en PDF o Word "
+        "y compártanla con el jurado docente UTS."
+    )
+    spoken = normalize_speech_text(closing)
+    assert "tres coma noventa y seis sobre cinco" in spoken
+    assert "pe de efe" in spoken
+    assert "u te ese" in spoken
+    assert "Aura" not in closing or "Aura" in spoken

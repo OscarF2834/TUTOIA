@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DefenseSession } from "@/domain/models/defense";
+import type {
+  DefenseSession,
+  SynthesizedSpeechPayload,
+  VoicePlaybackInfo,
+} from "@/domain/models/defense";
+import { classifyVoiceEngine } from "@/domain/rules/defenseRules";
 import { tutoiaApi } from "@/infrastructure/api/TutoiaApiFacade";
 import { AuraAudioPlayerAdapter } from "@/infrastructure/audio/AuraAudioPlayerAdapter";
 import {
@@ -33,11 +38,12 @@ export function useDefenseAudio({
   const [needsPlayGesture, setNeedsPlayGesture] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [autoSubmitOnSilence, setAutoSubmitOnSilence] = useState(true);
+  const [voiceInfo, setVoiceInfo] = useState<VoicePlaybackInfo | null>(null);
   const [telemetry, setTelemetry] = useState<MicTelemetryFrame>(IDLE_DEFENSE_TELEMETRY);
 
   const playerRef = useRef<AuraAudioPlayerAdapter | null>(null);
   const recorderRef = useRef<InteractiveMicRecorderAdapter | null>(null);
-  const audioCacheRef = useRef<Map<string, Blob>>(new Map());
+  const audioCacheRef = useRef<Map<string, SynthesizedSpeechPayload>>(new Map());
   const mountedRef = useRef(true);
   const speakRunRef = useRef(0);
   const lastSpokenKeyRef = useRef<string | null>(null);
@@ -101,20 +107,33 @@ export function useDefenseAudio({
       setIsRecording(false);
       const runId = ++speakRunRef.current;
       const cacheKey = `${targetSession.sessionId}:${promptText}`;
-      const cachedBlob = audioCacheRef.current.get(cacheKey);
-      setIsLoadingSpeech(!cachedBlob);
-      setIsAuraSpeaking(Boolean(cachedBlob));
+      const cachedPayload = audioCacheRef.current.get(cacheKey);
+      setIsLoadingSpeech(!cachedPayload);
+      setIsAuraSpeaking(Boolean(cachedPayload));
       setNeedsPlayGesture(false);
 
+      const applyVoicePayload = (payload: SynthesizedSpeechPayload) => {
+        if (!mountedRef.current || runId !== speakRunRef.current) return;
+        setVoiceInfo({
+          engine: classifyVoiceEngine(payload.modelUsed),
+          modelUsed: payload.modelUsed,
+          fallbackReason: payload.fallbackReason,
+        });
+      };
+
       const fetchPromptAudio = async (): Promise<Blob> => {
-        if (cachedBlob) return cachedBlob;
-        const blob = await tutoiaApi.synthesizeSpeech(targetSession.sessionId, promptText);
+        if (cachedPayload) {
+          applyVoicePayload(cachedPayload);
+          return cachedPayload.blob;
+        }
+        const payload = await tutoiaApi.synthesizeSpeech(targetSession.sessionId, promptText);
         if (audioCacheRef.current.size >= MAX_CACHED_PROMPTS) {
           const oldestKey = audioCacheRef.current.keys().next().value;
           if (oldestKey !== undefined) audioCacheRef.current.delete(oldestKey);
         }
-        audioCacheRef.current.set(cacheKey, blob);
-        return blob;
+        audioCacheRef.current.set(cacheKey, payload);
+        applyVoicePayload(payload);
+        return payload.blob;
       };
 
       const outcome = await player.playPrompt(
@@ -134,6 +153,13 @@ export function useDefenseAudio({
       if (!mountedRef.current || runId !== speakRunRef.current) return;
       setIsLoadingSpeech(false);
       setIsAuraSpeaking(false);
+      if (outcome === "web-speech") {
+        setVoiceInfo({
+          engine: "browser",
+          modelUsed: "browser-speech-synthesis",
+          fallbackReason: "browser_fallback",
+        });
+      }
       if (outcome === "blocked") {
         lastSpokenKeyRef.current = null;
         setNeedsPlayGesture(true);
@@ -175,6 +201,8 @@ export function useDefenseAudio({
     needsPlayGesture,
     isRecording,
     autoSubmitOnSilence,
+    voiceInfo,
+    clearVoiceInfo: () => setVoiceInfo(null),
     telemetry,
     unlockAudio: () => void playerRef.current?.unlock(),
     stopAll,

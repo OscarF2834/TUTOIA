@@ -98,3 +98,17 @@ export interface DownloadedActaFile {
   blob: Blob;
   filename: string;
 }
+
+export type VoiceEngineKind = "gemini" | "edge" | "browser";
+
+export interface VoicePlaybackInfo {
+  engine: VoiceEngineKind;
+  modelUsed: string;
+  fallbackReason: string | null;
+}
+
+export interface SynthesizedSpeechPayload {
+  blob: Blob;
+  modelUsed: string;
+  fallbackReason: string | null;
+}

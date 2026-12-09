@@ -1,4 +1,10 @@
-import type { DefenseState, DefenseVerdict, JuryProfile } from "@/domain/models/defense";
+import type {
+  DefenseState,
+  DefenseVerdict,
+  JuryProfile,
+  VoiceEngineKind,
+  VoicePlaybackInfo,
+} from "@/domain/models/defense";
 
 export interface JuryProfileSelectOption {
   value: JuryProfile;
@@ -92,4 +98,53 @@ export function mapDefenseApiError(status: number, detail: string, code: string)
     return "Configure GEMINI_API_KEY en backend/.env para habilitar el diálogo y evaluación con AURA.";
   }
   return detail || "Ocurrió un error al comunicarse con la sala de sustentación.";
+}
+
+const FALLBACK_REASON_TEXT: Record<string, string> = {
+  timeout: "la voz principal tardó demasiado en responder (conexión lenta)",
+  high_demand: "el servicio de voz Gemini presentó alta demanda temporal",
+  quota: "se alcanzó temporalmente la cuota de síntesis de voz en la nube",
+  network: "se detectó una falla de red al contactar la voz principal",
+  provider_error: "el proveedor principal de voz presentó una falla temporal",
+};
+
+export function classifyVoiceEngine(modelUsed: string): VoiceEngineKind {
+  const normalized = modelUsed.trim().toLowerCase();
+  if (normalized.includes("gemini")) return "gemini";
+  if (normalized.includes("edge")) return "edge";
+  return "browser";
+}
+
+export interface VoiceStatusMeta {
+  badgeLabel: string;
+  badgeVariant: "success" | "warning";
+  notice: string | null;
+}
+
+export function resolveVoiceStatusMeta(info: VoicePlaybackInfo | null): VoiceStatusMeta | null {
+  if (!info) return null;
+  if (info.engine === "gemini") {
+    return {
+      badgeLabel: "Voz: Gemini Natural",
+      badgeVariant: "success",
+      notice: null,
+    };
+  }
+  if (info.engine === "edge") {
+    const reasonText = info.fallbackReason
+      ? FALLBACK_REASON_TEXT[info.fallbackReason] ??
+        "hubo una interrupción temporal con la voz principal"
+      : "está configurada la voz de respaldo local en el servidor";
+    return {
+      badgeLabel: "Voz: Respaldo Edge",
+      badgeVariant: "warning",
+      notice: `En esta intervención sonó la voz de respaldo (Edge TTS) porque ${reasonText}.`,
+    };
+  }
+  return {
+    badgeLabel: "Voz: Respaldo navegador",
+    badgeVariant: "warning",
+    notice:
+      "Se utilizó la voz local del navegador por falta de conexión temporal con el servicio de audio.",
+  };
 }

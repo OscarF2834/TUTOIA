@@ -49,6 +49,8 @@ def test_complete_four_question_defense_flow_with_tts_audio_and_text(
         tts_resp = client.post(f"/api/v1/defense/sessions/{sid}/tts")
         assert tts_resp.status_code == 200
         assert tts_resp.headers["content-type"] == "audio/wav"
+        assert tts_resp.headers["x-tutoia-tts-model"] == "fake-tts-model"
+        assert "X-Tutoia-Tts-Fallback-Reason" in tts_resp.headers["access-control-expose-headers"]
         assert tts_resp.content.startswith(b"RIFF")
 
         if q_idx == 0:
