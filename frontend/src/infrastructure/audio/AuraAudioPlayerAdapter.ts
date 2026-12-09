@@ -1,8 +1,12 @@
+import { selectBrowserSpanishVoice } from "./spanishVoiceSelector";
+
 export type AudioPlaybackOutcome = "tts" | "web-speech" | "blocked";
 
 export type AudioLevelListener = (audioLevel: number, frequencyBins: number[]) => void;
 
 const BIN_COUNT = 28;
+const FADE_IN_SECONDS = 0.025;
+const FADE_OUT_SECONDS = 0.04;
 let sharedAudioContext: AudioContext | null = null;
 let gestureListenerAttached = false;
 
@@ -42,26 +46,18 @@ function attachFirstGestureUnlocker(): void {
   window.addEventListener("keydown", unlockOnGesture, { passive: true });
 }
 
-function pickSpanishVoice(): SpeechSynthesisVoice | null {
-  if (!("speechSynthesis" in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  return (
-    voices.find((v) => v.lang.toLowerCase() === "es-co") ??
-    voices.find((v) => v.lang.toLowerCase().startsWith("es-419")) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith("es-es")) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith("es")) ??
-    null
-  );
-}
-
 export class AuraAudioPlayerAdapter {
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeGain: GainNode | null = null;
   private rafId: number | null = null;
   private activeRunId = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
       attachFirstGestureUnlocker();
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.getVoices();
+      }
     }
   }
 
@@ -77,6 +73,7 @@ export class AuraAudioPlayerAdapter {
     fetchTtsBlob: () => Promise<Blob>,
     fallbackText: string,
     onFrame: AudioLevelListener,
+    onPlaybackStart?: () => void,
   ): Promise<AudioPlaybackOutcome> {
     this.stop(onFrame);
     const runId = ++this.activeRunId;
@@ -89,7 +86,7 @@ export class AuraAudioPlayerAdapter {
     try {
       const blob = await fetchTtsBlob();
       if (runId !== this.activeRunId) return "tts";
-      await this.playBlobWithAnalyser(blob, runId, onFrame);
+      await this.playBlobWithAnalyser(blob, runId, onFrame, onPlaybackStart);
       return "tts";
     } catch (error) {
       console.warn(
@@ -97,7 +94,7 @@ export class AuraAudioPlayerAdapter {
         error,
       );
       if (runId !== this.activeRunId) return "web-speech";
-      await this.playWebSpeechFallback(fallbackText, runId, onFrame);
+      await this.playWebSpeechFallback(fallbackText, runId, onFrame, onPlaybackStart);
       return "web-speech";
     }
   }
@@ -108,6 +105,16 @@ export class AuraAudioPlayerAdapter {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.activeGain && sharedAudioContext) {
+      try {
+        const now = sharedAudioContext.currentTime;
+        this.activeGain.gain.cancelScheduledValues(now);
+        this.activeGain.gain.setValueAtTime(this.activeGain.gain.value, now);
+        this.activeGain.gain.linearRampToValueAtTime(0.0001, now + 0.015);
+      } catch {
+        // Ganancia ya desconectada
+      }
+    }
     if (this.activeSource) {
       try {
         this.activeSource.stop();
@@ -116,6 +123,10 @@ export class AuraAudioPlayerAdapter {
       }
       this.activeSource.disconnect();
       this.activeSource = null;
+    }
+    if (this.activeGain) {
+      this.activeGain.disconnect();
+      this.activeGain = null;
     }
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -132,6 +143,7 @@ export class AuraAudioPlayerAdapter {
     blob: Blob,
     runId: number,
     onFrame: AudioLevelListener,
+    onPlaybackStart?: () => void,
   ): Promise<void> {
     const ctx = getSharedAudioContext();
     if (ctx.state === "suspended") {
@@ -147,11 +159,26 @@ export class AuraAudioPlayerAdapter {
     analyser.fftSize = 128;
     analyser.smoothingTimeConstant = 0.78;
 
+    const gainNode = ctx.createGain();
+    const duration = Math.max(0.01, audioBuffer.duration);
+    const fadeIn = Math.min(FADE_IN_SECONDS, duration * 0.25);
+    const fadeOut = Math.min(FADE_OUT_SECONDS, duration * 0.25);
+    const now = ctx.currentTime;
+
+    gainNode.gain.setValueAtTime(0.0001, now);
+    gainNode.gain.linearRampToValueAtTime(1, now + fadeIn);
+    if (duration > fadeIn + fadeOut) {
+      gainNode.gain.setValueAtTime(1, now + duration - fadeOut);
+    }
+    gainNode.gain.linearRampToValueAtTime(0.0001, now + duration);
+
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
-    source.connect(analyser);
+    source.connect(gainNode);
+    gainNode.connect(analyser);
     analyser.connect(ctx.destination);
     this.activeSource = source;
+    this.activeGain = gainNode;
 
     const freqData = new Uint8Array(analyser.frequencyBinCount);
     await new Promise<void>((resolve) => {
@@ -178,11 +205,16 @@ export class AuraAudioPlayerAdapter {
         if (this.activeSource === source) {
           this.activeSource = null;
         }
+        if (this.activeGain === gainNode) {
+          this.activeGain = null;
+        }
+        gainNode.disconnect();
         onFrame(0, new Array<number>(BIN_COUNT).fill(0));
         resolve();
       };
 
-      source.start(0);
+      onPlaybackStart?.();
+      source.start(now);
       this.rafId = window.requestAnimationFrame(tick);
     });
   }
@@ -191,14 +223,16 @@ export class AuraAudioPlayerAdapter {
     text: string,
     runId: number,
     onFrame: AudioLevelListener,
+    onPlaybackStart?: () => void,
   ): Promise<void> {
     if (!("speechSynthesis" in window) || !text.trim()) return;
 
     await new Promise<void>((resolve) => {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = "es-CO";
-      utterance.rate = 1.0;
-      const voice = pickSpanishVoice();
+      utterance.rate = 0.96;
+      utterance.pitch = 1.0;
+      const voice = selectBrowserSpanishVoice();
       if (voice) utterance.voice = voice;
 
       const startedAt = performance.now();
@@ -224,6 +258,7 @@ export class AuraAudioPlayerAdapter {
 
       utterance.onend = finish;
       utterance.onerror = finish;
+      onPlaybackStart?.();
       this.rafId = window.requestAnimationFrame(animate);
       window.speechSynthesis.speak(utterance);
     });

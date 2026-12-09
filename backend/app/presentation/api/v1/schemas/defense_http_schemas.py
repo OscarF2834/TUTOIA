@@ -117,6 +117,8 @@ class DefenseSessionResponseSchema(BaseModel):
     turns: list[DefenseTurnHttpSchema]
     overall_score: float | None = None
     final_summary: FinalDefenseSummaryHttpSchema | None = None
+    ai_fallback_used: bool = False
+    evaluation_model_used: str = ""
     created_at: datetime
     completed_at: datetime | None = None
 
@@ -148,6 +150,8 @@ class DefenseSessionResponseSchema(BaseModel):
             final_summary=FinalDefenseSummaryHttpSchema.from_domain(s.final_summary)
             if s.final_summary
             else None,
+            ai_fallback_used=view.ai_fallback_used,
+            evaluation_model_used=view.evaluation_model_used,
             created_at=s.created_at,
             completed_at=s.completed_at,
         )
@@ -163,6 +167,8 @@ class TurnSubmissionResponseSchema(BaseModel):
     is_completed: bool
     overall_score: float | None = None
     final_summary: FinalDefenseSummaryHttpSchema | None = None
+    ai_fallback_used: bool = False
+    evaluation_model_used: str = ""
 
     @classmethod
     def from_result(cls, res: TurnSubmissionResult) -> "TurnSubmissionResponseSchema":
@@ -179,4 +185,6 @@ class TurnSubmissionResponseSchema(BaseModel):
             final_summary=FinalDefenseSummaryHttpSchema.from_domain(s.final_summary)
             if s.final_summary
             else None,
+            ai_fallback_used=res.ai_fallback_used,
+            evaluation_model_used=res.evaluation_model_used,
         )

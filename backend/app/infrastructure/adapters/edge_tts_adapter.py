@@ -12,8 +12,15 @@ logger = logging.getLogger(__name__)
 class EdgeTtsAdapter:
     """Implementa SpeechTtsPort usando Microsoft Edge TTS neuronal (sin API key)."""
 
-    def __init__(self, voice: str = "es-CO-GonzaloNeural") -> None:
-        self._voice = voice.strip() or "es-CO-GonzaloNeural"
+    def __init__(
+        self,
+        voice: str = "es-CO-SalomeNeural",
+        rate: str = "-6%",
+        pitch: str = "-3Hz",
+    ) -> None:
+        self._voice = voice.strip() or "es-CO-SalomeNeural"
+        self._rate = rate.strip() or "+0%"
+        self._pitch = pitch.strip() or "+0Hz"
 
     def synthesize(self, text: str) -> SynthesizedAudio:
         """Sintetiza texto en español colombiano a audio MP3."""
@@ -54,7 +61,12 @@ class EdgeTtsAdapter:
     async def _synthesize_async(self, text: str) -> bytes:
         import edge_tts
 
-        communicate = edge_tts.Communicate(text=text, voice=self._voice)
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice=self._voice,
+            rate=self._rate,
+            pitch=self._pitch,
+        )
         chunks: list[bytes] = []
         async for chunk in communicate.stream():
             if chunk.get("type") == "audio" and chunk.get("data"):

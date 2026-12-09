@@ -1,6 +1,8 @@
 """Entidades DefenseSession, DefenseTurn y agregados de sustentación."""
 from dataclasses import dataclass, replace
 from datetime import datetime
+import re
+import unicodedata
 from uuid import UUID
 
 from app.domain.entities.defense_enums import (
@@ -10,6 +12,46 @@ from app.domain.entities.defense_enums import (
     Verdict,
 )
 from app.domain.states.defense_state import resolve_defense_state
+
+_QUESTION_CLAUSE_RE = re.compile(r"¿[^?]*\?")
+_WORD_4_RE = re.compile(r"[a-z0-9]{4,}")
+
+
+def _norm_cmp(text: str) -> str:
+    stripped = unicodedata.normalize("NFKD", text.strip().lower())
+    no_marks = "".join(ch for ch in stripped if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", no_marks)
+
+
+def _extract_question_core(text: str) -> str:
+    matches = _QUESTION_CLAUSE_RE.findall(text)
+    if matches:
+        return matches[-1].strip()
+    return text.strip()
+
+
+def _compose_prompt_with_transition(transition_message: str | None, question_text: str) -> str:
+    clean_q = question_text.strip()
+    clean_t = (transition_message or "").strip()
+    if not clean_t:
+        return clean_q
+    t_norm = _norm_cmp(clean_t)
+    q_core = _extract_question_core(clean_q)
+    q_norm = _norm_cmp(clean_q)
+    q_core_norm = _norm_cmp(q_core)
+    if (q_norm and q_norm in t_norm) or (len(q_core_norm) >= 15 and q_core_norm in t_norm):
+        return clean_t
+    t_questions = _QUESTION_CLAUSE_RE.findall(clean_t)
+    if t_questions:
+        t_q_words = set(_WORD_4_RE.findall(_norm_cmp(" ".join(t_questions))))
+        q_words = set(_WORD_4_RE.findall(q_core_norm))
+        if t_q_words and q_words:
+            overlap = len(t_q_words & q_words) / min(len(t_q_words), len(q_words))
+            if overlap >= 0.65:
+                return clean_t
+        stripped_t = re.sub(r"\s+", " ", _QUESTION_CLAUSE_RE.sub("", clean_t)).strip(" ,;:-")
+        return f"{stripped_t} {clean_q}".strip() if stripped_t else clean_q
+    return f"{clean_t} {clean_q}"
 
 
 @dataclass(frozen=True)
@@ -154,20 +196,14 @@ class DefenseSession:
         current = self.current_question()
         if self.is_current_prompt_follow_up(turns) and current.pending_follow_up_text:
             return current.pending_follow_up_text
-        if current.transition_message and current.transition_message.strip():
-            transition = current.transition_message.strip()
-            question = current.question_text.strip()
-            if question.lower() in transition.lower():
-                return transition
-            return f"{transition} {question}"
-        return current.question_text
+        return _compose_prompt_with_transition(current.transition_message, current.question_text)
 
     def authorized_tts_texts(self, turns: list[DefenseTurn]) -> set[str]:
         texts: set[str] = {self.active_prompt_text(turns)}
         for q in self.planned_questions:
             texts.add(q.question_text)
             if q.transition_message and q.transition_message.strip():
-                texts.add(f"{q.transition_message.strip()} {q.question_text.strip()}")
+                texts.add(_compose_prompt_with_transition(q.transition_message, q.question_text))
             if q.pending_follow_up_text:
                 texts.add(q.pending_follow_up_text)
         for t in turns:

@@ -1,16 +1,18 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import {
   Keyboard,
   Mic,
   PauseCircle,
   PlayCircle,
+  RefreshCw,
   RotateCcw,
   Send,
   Volume2,
 } from "lucide-react";
 import type { DefenseState } from "@/domain/models/defense";
-import { formatTurnClock, validateTextTurn } from "@/domain/rules/defenseRules";
-import { Badge, Button, Card, Textarea } from "@/presentation/components/ui";
+import { formatTurnClock } from "@/domain/rules/defenseRules";
+import { DefenseTextFallbackForm } from "@/presentation/components/features/defense/DefenseTextFallbackForm";
+import { Badge, Button, Card } from "@/presentation/components/ui";
 
 export interface DefenseControlsBarProps {
   state: DefenseState;
@@ -19,13 +21,16 @@ export interface DefenseControlsBarProps {
   isFollowUpPending: boolean;
   isRecording: boolean;
   isSubmitting: boolean;
+  isLoadingSpeech?: boolean;
   isAuraSpeaking: boolean;
   needsPlayGesture: boolean;
+  hasPendingAudioRetry?: boolean;
   elapsedSeconds: number;
   hasSpoken: boolean;
   silenceCountdownMs: number | null;
   autoSubmitOnSilence: boolean;
   onStartMic: () => void;
+  onRetryPendingAudio?: () => void;
   onStopAndSubmitMic: () => void;
   onRestartMic: () => void;
   onToggleAutoSubmit: () => void;
@@ -40,13 +45,16 @@ export function DefenseControlsBar({
   isFollowUpPending,
   isRecording,
   isSubmitting,
+  isLoadingSpeech = false,
   isAuraSpeaking,
   needsPlayGesture,
+  hasPendingAudioRetry = false,
   elapsedSeconds,
   hasSpoken,
   silenceCountdownMs,
   autoSubmitOnSilence,
   onStartMic,
+  onRetryPendingAudio,
   onStopAndSubmitMic,
   onRestartMic,
   onToggleAutoSubmit,
@@ -54,26 +62,9 @@ export function DefenseControlsBar({
   onSubmitText,
 }: DefenseControlsBarProps) {
   const [textModeOpen, setTextModeOpen] = useState(false);
-  const [draftText, setDraftText] = useState("");
-  const [textError, setTextError] = useState<string | null>(null);
 
   const isBusy = isSubmitting || state === "EVALUATING_TURN" || state === "PREPARING";
   const canInteract = state !== "COMPLETED" && !isBusy;
-
-  const handleTextSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const validationError = validateTextTurn(draftText);
-    if (validationError) {
-      setTextError(validationError);
-      return;
-    }
-    setTextError(null);
-    const accepted = await onSubmitText(draftText.trim());
-    if (accepted) {
-      setDraftText("");
-      setTextModeOpen(false);
-    }
-  };
 
   const silenceSeconds =
     silenceCountdownMs !== null ? (silenceCountdownMs / 1000).toFixed(1) : null;
@@ -103,7 +94,7 @@ export function DefenseControlsBar({
               type="button"
               variant="primary"
               size="md"
-              disabled={!canInteract || isAuraSpeaking}
+              disabled={!canInteract || isAuraSpeaking || isLoadingSpeech}
               isLoading={isBusy}
               onClick={onStartMic}
               leftIcon={<Mic className="h-4 w-4" />}
@@ -137,13 +128,26 @@ export function DefenseControlsBar({
             type="button"
             variant={needsPlayGesture ? "primary" : "secondary"}
             size="md"
-            disabled={isBusy}
+            disabled={isBusy || isLoadingSpeech}
+            isLoading={isLoadingSpeech}
             onClick={onRepeatQuestion}
             leftIcon={<Volume2 className="h-4 w-4" />}
           >
-            {needsPlayGesture ? "Escuchar pregunta ahora" : "Repetir pregunta"}
+            {isLoadingSpeech
+              ? "Cargando voz de AURA…"
+              : isAuraSpeaking
+                ? "Reproduciendo pregunta…"
+                : needsPlayGesture
+                  ? "Escuchar pregunta ahora"
+                  : "Repetir pregunta"}
           </Button>
         </div>
+
+        {isLoadingSpeech && (
+          <p aria-live="polite" className="text-xs font-medium text-sky-800">
+            Generando voz natural de AURA…
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <div className="flex items-center gap-2">
@@ -189,33 +193,47 @@ export function DefenseControlsBar({
           </p>
         )}
 
-        {textModeOpen && (
-          <form onSubmit={handleTextSubmit} className="space-y-3 border-t border-slate-200 pt-3">
-            <Textarea
-              label="Respuesta escrita de respaldo"
-              placeholder="Escriba aquí su sustentación si no dispone de micrófono o prefiere responder por texto…"
-              value={draftText}
-              onChange={(e) => {
-                setDraftText(e.target.value);
-                if (textError) setTextError(null);
-              }}
-              error={textError ?? undefined}
-              disabled={!canInteract}
-              rows={3}
-            />
-            <div className="flex justify-end">
+        {hasPendingAudioRetry && !isRecording && onRetryPendingAudio && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            <span className="font-medium">
+              Tu última grabación sigue guardada para evitar que tengas que repetirla.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
-                type="submit"
-                variant="secondary"
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={isBusy}
+                isLoading={isBusy}
+                onClick={onRetryPendingAudio}
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              >
+                Reintentar envío de grabación
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
                 size="sm"
                 disabled={!canInteract}
-                isLoading={isBusy}
-                leftIcon={<Send className="h-3.5 w-3.5" />}
+                onClick={() => setTextModeOpen(true)}
+                leftIcon={<Keyboard className="h-3.5 w-3.5" />}
               >
-                Enviar respuesta escrita
+                Responder por texto
               </Button>
             </div>
-          </form>
+          </div>
+        )}
+
+        {textModeOpen && (
+          <DefenseTextFallbackForm
+            canInteract={canInteract}
+            isBusy={isBusy}
+            onSubmitText={async (text) => {
+              const accepted = await onSubmitText(text);
+              if (accepted) setTextModeOpen(false);
+              return accepted;
+            }}
+          />
         )}
       </div>
     </Card>

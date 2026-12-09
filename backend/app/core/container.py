@@ -1,4 +1,5 @@
 """Contenedor de composición e inyección de dependencias (Módulos 1 y 2)."""
+from datetime import datetime, timezone
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -25,6 +26,7 @@ from app.application.use_cases.submit_defense_turn import SubmitDefenseTurnUseCa
 from app.application.use_cases.synthesize_aura_speech import SynthesizeAuraSpeechUseCase
 from app.core.settings import Settings
 from app.domain.events.defense_events import (
+    DefenseAiFallbackTriggeredEvent,
     DefenseSessionCompletedEvent,
     DefenseSessionCreatedEvent,
     DefenseTurnEvaluatedEvent,
@@ -42,10 +44,12 @@ from app.domain.ports.rubric_provider_port import RubricProviderPort
 from app.domain.strategies.fdc_analysis_strategy import FdcAnalysisStrategy
 from app.infrastructure.adapters.document_reader_adapter import DocumentReaderAdapter
 from app.infrastructure.adapters.edge_tts_adapter import EdgeTtsAdapter, FallbackTtsAdapter
+from app.infrastructure.adapters.fallback_defense_dialog_adapter import FallbackDefenseDialogAdapter
 from app.infrastructure.adapters.gemini_defense_dialog_adapter import GeminiDefenseDialogAdapter
 from app.infrastructure.adapters.gemini_genai_adapter import GeminiGenAiAdapter
 from app.infrastructure.adapters.gemini_transcribe_adapter import GeminiTranscribeAdapter
 from app.infrastructure.adapters.gemini_tts_adapter import GeminiTtsAdapter
+from app.infrastructure.adapters.heuristic_defense_dialog_adapter import HeuristicDefenseDialogAdapter
 from app.infrastructure.adapters.json_rubric_provider_adapter import JsonRubricProviderAdapter
 from app.infrastructure.adapters.resilient_ai_analyzer import ResilientAiAnalyzer
 from app.infrastructure.builders.acta_builder_factory import ActaBuilderFactory
@@ -94,13 +98,11 @@ class Container:
         self.rubric_provider: RubricProviderPort = rubric_provider or JsonRubricProviderAdapter(
             settings.RUBRICS_DIR / "rubrica_uts.json"
         )
-        self.dialog_adapter: DefenseAiDialogPort = dialog_adapter or GeminiDefenseDialogAdapter(
-            api_key=settings.GEMINI_API_KEY,
-            model=settings.GEMINI_DIALOG_MODEL,
-            fallback_models=settings.gemini_dialog_fallback_models,
-            timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
-            max_retries=settings.GEMINI_MAX_RETRIES,
-            base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
+        self.event_bus = self._build_event_bus()
+        self.dialog_adapter: DefenseAiDialogPort = self._build_dialog_adapter(
+            settings,
+            dialog_adapter,
+            self.event_bus,
         )
         self.tts_adapter: SpeechTtsPort = self._build_tts_adapter(settings, tts_adapter)
         self.stt_adapter: SpeechSttPort = stt_adapter or GeminiTranscribeAdapter(
@@ -113,7 +115,36 @@ class Container:
             base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
         )
         self.acta_builder_factory: ActaBuilderFactoryPort = acta_builder_factory or ActaBuilderFactory()
-        self.event_bus = self._build_event_bus()
+
+    @staticmethod
+    def _build_dialog_adapter(
+        settings: Settings,
+        dialog_adapter: DefenseAiDialogPort | None,
+        event_bus: InMemoryEventBus,
+    ) -> DefenseAiDialogPort:
+        if dialog_adapter is not None:
+            return dialog_adapter
+        primary = GeminiDefenseDialogAdapter(
+            api_key=settings.GEMINI_API_KEY,
+            model=settings.GEMINI_DIALOG_MODEL,
+            fallback_models=settings.gemini_dialog_fallback_models,
+            timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
+            max_retries=settings.GEMINI_MAX_RETRIES,
+            base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
+        )
+        secondary = HeuristicDefenseDialogAdapter()
+        return FallbackDefenseDialogAdapter(
+            primary=primary,
+            secondary=secondary,
+            on_fallback=lambda op, err, model: event_bus.publish(
+                DefenseAiFallbackTriggeredEvent(
+                    operation=op,
+                    primary_error=err,
+                    fallback_model=model,
+                    occurred_at=datetime.now(timezone.utc),
+                )
+            ),
+        )
 
     @staticmethod
     def _build_tts_adapter(
@@ -122,32 +153,36 @@ class Container:
     ) -> SpeechTtsPort:
         if tts_adapter is not None:
             return tts_adapter
-        edge_adapter = EdgeTtsAdapter(voice=settings.EDGE_TTS_VOICE)
+        edge_adapter = EdgeTtsAdapter(
+            voice=settings.EDGE_TTS_VOICE,
+            rate=settings.EDGE_TTS_RATE,
+            pitch=settings.EDGE_TTS_PITCH,
+        )
         gemini_adapter = (
             GeminiTtsAdapter(
                 api_key=settings.GEMINI_API_KEY,
                 model=settings.GEMINI_TTS_MODEL,
                 fallback_models=settings.gemini_tts_fallback_models,
                 voice=settings.GEMINI_TTS_VOICE,
-                timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
-                max_retries=settings.GEMINI_MAX_RETRIES,
+                timeout_seconds=settings.GEMINI_TTS_TIMEOUT_SECONDS,
+                max_retries=settings.GEMINI_TTS_MAX_RETRIES,
                 base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
             )
             if settings.GEMINI_API_KEY.strip()
             else None
         )
-        if settings.TTS_PROVIDER.strip().lower() == "gemini" and gemini_adapter is not None:
+        if settings.TTS_PROVIDER.strip().lower() == "edge" or gemini_adapter is None:
             return FallbackTtsAdapter(
-                primary=gemini_adapter,
-                secondary=edge_adapter,
-                primary_name="gemini",
-                secondary_name="edge",
+                primary=edge_adapter,
+                secondary=gemini_adapter,
+                primary_name="edge",
+                secondary_name="gemini",
             )
         return FallbackTtsAdapter(
-            primary=edge_adapter,
-            secondary=gemini_adapter,
-            primary_name="edge",
-            secondary_name="gemini",
+            primary=gemini_adapter,
+            secondary=edge_adapter,
+            primary_name="gemini",
+            secondary_name="edge",
         )
 
     @staticmethod
@@ -178,6 +213,7 @@ class Container:
         bus.subscribe(DefenseSessionCreatedEvent, audit.on_defense_created)
         bus.subscribe(DefenseTurnEvaluatedEvent, audit.on_defense_turn)
         bus.subscribe(DefenseSessionCompletedEvent, audit.on_defense_completed)
+        bus.subscribe(DefenseAiFallbackTriggeredEvent, audit.on_defense_ai_fallback)
         bus.subscribe(HumanEvaluationRecordedEvent, audit.on_human_evaluation_recorded)
         return bus
 

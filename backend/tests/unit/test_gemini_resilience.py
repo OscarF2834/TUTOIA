@@ -71,11 +71,17 @@ def test_settings_defaults_prioritize_fast_models(monkeypatch: pytest.MonkeyPatc
         "GEMINI_ANALYSIS_MODEL",
         "GEMINI_DIALOG_MODEL",
         "GEMINI_FALLBACK_MODELS",
+        "GEMINI_DIALOG_FALLBACK_MODELS",
+        "GEMINI_TRANSCRIBE_FALLBACK_MODELS",
         "GEMINI_TTS_MODEL",
         "GEMINI_TTS_FALLBACK_MODELS",
         "GEMINI_TTS_VOICE",
+        "GEMINI_TTS_TIMEOUT_SECONDS",
+        "GEMINI_TTS_MAX_RETRIES",
         "TTS_PROVIDER",
         "EDGE_TTS_VOICE",
+        "EDGE_TTS_RATE",
+        "EDGE_TTS_PITCH",
         "GEMINI_TRANSCRIBE_MODEL",
         "GEMINI_TIMEOUT_SECONDS",
         "GEMINI_MAX_RETRIES",
@@ -85,13 +91,18 @@ def test_settings_defaults_prioritize_fast_models(monkeypatch: pytest.MonkeyPatc
     assert settings.GEMINI_ANALYSIS_MODEL == "gemini-3.5-flash-lite"
     assert settings.GEMINI_DIALOG_MODEL == "gemini-3.5-flash-lite"
     assert settings.gemini_fallback_models == ["gemini-3.8-flash"]
+    assert settings.gemini_dialog_fallback_models == ["gemini-3.8-flash", "gemini-2.5-flash"]
     assert settings.GEMINI_TTS_MODEL == "gemini-3.8-flash-lite-tts"
     assert settings.gemini_tts_fallback_models == ["gemini-2.5-flash-preview-tts"]
-    assert settings.GEMINI_TTS_VOICE == "Charon"
-    assert settings.TTS_PROVIDER == "edge"
-    assert settings.EDGE_TTS_VOICE == "es-CO-GonzaloNeural"
+    assert settings.GEMINI_TTS_VOICE == "Aoede"
+    assert settings.GEMINI_TTS_TIMEOUT_SECONDS == 15
+    assert settings.GEMINI_TTS_MAX_RETRIES == 0
+    assert settings.TTS_PROVIDER == "gemini"
+    assert settings.EDGE_TTS_VOICE == "es-CO-SalomeNeural"
+    assert settings.EDGE_TTS_RATE == "-6%"
+    assert settings.EDGE_TTS_PITCH == "-3Hz"
     assert settings.GEMINI_TRANSCRIBE_MODEL == "gemini-3.5-flash-lite"
-    assert settings.gemini_transcribe_fallback_models == ["gemini-3.8-flash"]
+    assert settings.gemini_transcribe_fallback_models == ["gemini-3.8-flash", "gemini-2.5-flash"]
     assert settings.GEMINI_TIMEOUT_SECONDS == 45
     assert settings.GEMINI_MAX_RETRIES == 1
 

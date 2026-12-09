@@ -1,4 +1,5 @@
 """Caso de uso: sintetizar voz humanizada de AURA y actualizar estado."""
+from collections.abc import Callable
 from uuid import UUID
 
 from app.domain.entities.defense_enums import DefenseStateStatus
@@ -9,6 +10,7 @@ from app.domain.exceptions.defense_exceptions import (
 from app.domain.ports.defense_ai_ports import SpeechTtsPort, SynthesizedAudio
 from app.domain.ports.defense_repository_port import DefenseSessionRepositoryPort
 from app.domain.ports.repositories import UnitOfWorkPort
+from app.domain.services.speech_normalizer import normalize_speech_text
 
 
 class SynthesizeAuraSpeechUseCase:
@@ -19,10 +21,12 @@ class SynthesizeAuraSpeechUseCase:
         defense_repo: DefenseSessionRepositoryPort,
         tts_port: SpeechTtsPort,
         uow: UnitOfWorkPort,
+        text_normalizer: Callable[[str], str] = normalize_speech_text,
     ) -> None:
         self._defense_repo = defense_repo
         self._tts_port = tts_port
         self._uow = uow
+        self._normalizer = text_normalizer
 
     def execute(self, session_id: UUID, text: str | None = None) -> SynthesizedAudio:
         session = self._defense_repo.get_session(session_id)
@@ -41,7 +45,8 @@ class SynthesizeAuraSpeechUseCase:
             ):
                 session.mark_speech_delivered()
             target_text = session.active_prompt_text(turns)
-            audio = self._tts_port.synthesize(target_text)
+            spoken_text = self._normalizer(target_text)
+            audio = self._tts_port.synthesize(spoken_text)
             if session.state == DefenseStateStatus.AURA_SPEAKING:
                 session.mark_speech_delivered()
                 self._defense_repo.update_session(session)
@@ -54,7 +59,8 @@ class SynthesizeAuraSpeechUseCase:
                 message="El texto solicitado para TTS no pertenece a los enunciados válidos de esta sesión.",
                 context={"session_id": str(session_id)},
             )
-        audio = self._tts_port.synthesize(clean_requested)
+        spoken_text = self._normalizer(clean_requested)
+        audio = self._tts_port.synthesize(spoken_text)
         if (
             session.state == DefenseStateStatus.AURA_SPEAKING
             and clean_requested == session.active_prompt_text(turns)

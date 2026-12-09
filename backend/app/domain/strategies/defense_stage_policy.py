@@ -61,11 +61,12 @@ class ProposalStagePolicy(DefenseStagePolicy):
             "ETAPA F-DC-124 (PROPUESTA EN PLANEACIÓN — ENFOQUE PROSPECTIVO/FUTURO): "
             "El proyecto aún NO ha sido desarrollado ni validado en campo. Está PROHIBIDO preguntar "
             "como si el sistema ya estuviera construido o exigir evidencia empírica final o pruebas ya ejecutadas. "
-            "Diseña las 4 preguntas base (índices 0 a 3) para evaluar dominio de formulación y viabilidad: "
-            f"0=PROBLEMA (saluda cálidamente a {student_name} con '{verb_greet}', menciona '{project_title}' e invítales a explicar con sus palabras qué problemática identificaron en las UTS y qué pregunta buscan responder); "
-            "1=FUNDAMENTACION (pregunta por la justificación: por qué eligieron esta propuesta y cuáles son sus aportes principales —tecnológico, académico, institucional o social—); "
-            "2=METODOLOGIA_O_PLAN (indaga cómo se articulan los objetivos específicos con las fases del plan de actividades y qué enfoque técnico planean usar); "
-            "3=RESULTADOS_O_VALIDACION (indaga qué entregables concretos esperan obtener al finalizar y cómo planean validarlos, considerando viabilidad y aspectos éticos)."
+            "Diseña las 4 preguntas base (índices 0 a 3) para evaluar dominio de formulación y viabilidad; "
+            "cada pregunta debe ser breve (1 o 2 oraciones cortas) con una sola pregunta directa enfocada en su eje: "
+            f"0=PROBLEMA (saluda cálidamente a {student_name} con '{verb_greet}', menciona '{project_title}' e invítales en una frase corta a contar qué problemática identificaron en las UTS); "
+            "1=FUNDAMENTACION (pregunta de forma directa por qué eligieron esta propuesta y cuál es su aporte principal); "
+            "2=METODOLOGIA_O_PLAN (indaga en una pregunta concreta cómo articulan sus objetivos con el plan de actividades y enfoque técnico); "
+            "3=RESULTADOS_O_VALIDACION (indaga en una sola pregunta qué entregable principal esperan lograr y cómo planean validarlo)."
             f"{_team_arc_instruction(student_name, is_team)}"
         )
 
@@ -101,11 +102,12 @@ class FinalReportStagePolicy(DefenseStagePolicy):
         verb_greet = "bienvenidos" if is_team else "bienvenido"
         return (
             "ETAPA F-DC-125 (INFORME FINAL EJECUTADO — ENFOQUE RETROSPECTIVO/PASADO): "
-            "El proyecto ya fue desarrollado y culminado. Diseña 4 preguntas base (índices 0 a 3) sobre ejecución real: "
-            f"0=PROBLEMA (saluda cálidamente a {student_name} con '{verb_greet}', menciona '{project_title}' e invítales a explicar qué problema real abordaron y resolvieron); "
-            "1=FUNDAMENTACION (pregunta por la justificación y los referentes teóricos/tecnológicos que fundamentaron la solución desarrollada); "
-            "2=METODOLOGIA_O_PLAN (indaga qué se desarrolló realmente y cómo aplicaron el diseño metodológico y arquitectura para cumplir los objetivos); "
-            "3=RESULTADOS_O_VALIDACION (indaga qué resultados concretos arrojaron las pruebas o validación y qué conclusiones sustentan el cierre)."
+            "El proyecto ya fue desarrollado y culminado. Diseña 4 preguntas base (índices 0 a 3) sobre ejecución real; "
+            "cada pregunta debe ser breve (1 o 2 oraciones cortas) con una sola pregunta directa enfocada en su eje: "
+            f"0=PROBLEMA (saluda cálidamente a {student_name} con '{verb_greet}', menciona '{project_title}' e invítales en una frase corta a explicar qué problema real abordaron); "
+            "1=FUNDAMENTACION (pregunta de forma directa qué referentes teóricos o tecnológicos sustentaron la solución desarrollada); "
+            "2=METODOLOGIA_O_PLAN (indaga en una pregunta concreta cómo aplicaron su metodología y arquitectura para cumplir los objetivos); "
+            "3=RESULTADOS_O_VALIDACION (indaga en una sola pregunta qué resultados concretos arrojaron las pruebas o validación para respaldar las conclusiones)."
             f"{_team_arc_instruction(student_name, is_team)}"
         )
 

@@ -94,7 +94,7 @@ class GeminiDefenseDialogAdapter:
         is_team = payload.project.is_team()
         stage_policy = resolve_defense_stage_policy(payload.fdc_type)
         system_instruction = (
-            f"Eres AURA, jurado evaluador masculino de las UTS en diálogo oral directo con {student_name}. "
+            f"Eres AURA, profesora universitaria y jurado evaluadora de las UTS en diálogo oral directo con {student_name}. "
             f"{payload.jury_strategy.build_question_generation_guidance(payload.fdc_type, student_name, is_team)} "
             f"{stage_policy.build_question_arc(student_name, payload.project.title, is_team)} "
             "Indica source_section legible en cada pregunta y genera hasta 50 términos técnicos del FDC para STT."
@@ -133,13 +133,14 @@ class GeminiDefenseDialogAdapter:
         student_name = extract_student_first_name(payload.project)
         is_team = payload.project.is_team()
         system_instruction = (
-            f"Eres AURA, jurado evaluador masculino de las UTS conversando con {student_name}. "
+            f"Eres AURA, profesora universitaria y jurado evaluadora de las UTS conversando con {student_name}. "
             f"{payload.jury_strategy.build_turn_evaluation_guidance(payload.fdc_type, student_name, is_team)} "
             "Contrasta lo respondido oralmente contra el contenido real del FDC. "
             "Califica los 4 criterios (pertinencia, coherencia, fundamentacion, metodologia) en escala 0.0 a 5.0. "
-            "En transition_message redacta 1 o 2 frases humanas y cercanas usando el nombre del estudiante que reaccionen "
-            "a lo que acaba de explicar y den paso fluido al siguiente eje (sin repetir textualmente siguiente_pregunta_planeada). "
-            "Si necesitas contrapregunta, redáctala en tono natural y directo empezando con una breve reacción a lo dicho."
+            "En transition_message redacta solo 1 o 2 frases afirmativas breves, conversacionales y con puntuación pausada usando el nombre del estudiante, "
+            "reaccionando a lo que acaba de explicar y dando paso al siguiente eje SIN signos de interrogación (¿ ni ?) ni formular preguntas, "
+            "porque la siguiente pregunta se anexará automáticamente a continuación. "
+            "Si necesitas contrapregunta, redáctala como una sola pregunta concreta y corta (máximo 2 oraciones), empezando con una reacción breve y cálida a lo dicho."
         )
         prompt = self._build_eval_prompt(payload, student_name)
         schema = TurnEvaluationSchema.model_json_schema()
@@ -168,14 +169,22 @@ class GeminiDefenseDialogAdapter:
     def _invoke_structured(self, model: str, system_instruction: str, prompt: str, schema: dict) -> str:
         client = self._client()
         try:
-            interaction = client.interactions.create(
-                model=model,
-                system_instruction=system_instruction,
-                input=prompt,
-                response_format={"type": "text", "mime_type": "application/json", "schema": schema},
-                timeout=float(self._timeout_seconds),
-            )
-            return interaction.output_text or ""
+            if "2.5" in model and hasattr(client, "models"):
+                return self._invoke_generate_content(client, model, system_instruction, prompt, schema)
+            try:
+                interaction = client.interactions.create(
+                    model=model,
+                    system_instruction=system_instruction,
+                    input=prompt,
+                    response_format={"type": "text", "mime_type": "application/json", "schema": schema},
+                    timeout=float(self._timeout_seconds),
+                )
+                return interaction.output_text or ""
+            except Exception as exc:
+                status = extract_status_code(exc)
+                if (isinstance(exc, AttributeError) or status in (400, 404)) and hasattr(client, "models"):
+                    return self._invoke_generate_content(client, model, system_instruction, prompt, schema)
+                raise
         except FdcDomainError:
             raise
         except Exception as exc:
@@ -183,6 +192,27 @@ class GeminiDefenseDialogAdapter:
                 message="Error comunicándose con Google Gemini en diálogo de sustentación.",
                 context={"reason": str(exc), "model": model, "status_code": extract_status_code(exc)},
             ) from exc
+
+    @staticmethod
+    def _invoke_generate_content(
+        client: Any,
+        model: str,
+        system_instruction: str,
+        prompt: str,
+        schema: dict,
+    ) -> str:
+        from google.genai import types
+
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                response_json_schema=schema,
+            ),
+        )
+        return getattr(response, "text", None) or ""
 
     @staticmethod
     def _validate_json(schema_cls: type[Any], raw_text: str, model: str) -> Any:

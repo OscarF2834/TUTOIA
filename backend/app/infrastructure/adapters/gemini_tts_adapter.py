@@ -3,6 +3,8 @@ import base64
 from collections.abc import Callable
 import io
 import logging
+import math
+import time
 from typing import Any
 import wave
 
@@ -16,9 +18,16 @@ from app.infrastructure.adapters.gemini_client_helper import (
 
 logger = logging.getLogger(__name__)
 
-_FORMAL_STYLE = (
-    "Tono académico universitario formal, claro, sereno y natural en español colombiano "
-    "para evaluar una sustentación de trabajo de grado."
+_AURA_VOCAL_STYLE = (
+    "Habla como una profesora universitaria colombiana cercana, cálida, serena y conversacional "
+    "durante una sustentación de grado. Mantén un ritmo pausado y natural, con entonación humana "
+    "y respiraciones suaves entre frases, sin tono de noticiero, locutor comercial ni rigidez robótica."
+)
+
+_LEGACY_TTS_DIRECTION = (
+    "Dirección vocal (NO leer estas instrucciones en voz alta): habla como una profesora universitaria "
+    "colombiana cercana, serena y conversacional, con pausas naturales y sin tono de noticiero. "
+    "Di únicamente el siguiente mensaje:"
 )
 
 
@@ -47,42 +56,70 @@ class GeminiTtsAdapter:
         api_key: str,
         model: str,
         fallback_models: list[str],
-        voice: str = "Charon",
-        timeout_seconds: int = 45,
-        max_retries: int = 1,
+        voice: str = "Aoede",
+        timeout_seconds: int = 15,
+        max_retries: int = 0,
         base_delay_seconds: float = 1.5,
         client_factory: Callable[[], Any] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._api_key = api_key
         self._models = [model.strip(), *[m.strip() for m in fallback_models if m.strip() and m.strip() != model.strip()]]
-        self._voice = voice.strip() or "Charon"
+        self._voice = voice.strip() or "Aoede"
         self._timeout_seconds = timeout_seconds
         self._max_retries = max_retries
         self._base_delay = base_delay_seconds
         self._client_factory = client_factory
+        self._clock = clock
 
-    def _client(self) -> Any:
+    def _client(self, timeout_seconds: int | None = None) -> Any:
         if self._client_factory is not None:
             return self._client_factory()
-        return build_gemini_client(self._api_key, self._timeout_seconds, self._models[0])
+        effective = timeout_seconds if timeout_seconds is not None else self._timeout_seconds
+        return build_gemini_client(
+            self._api_key,
+            effective,
+            self._models[0],
+            api_version="v1beta",
+        )
 
     def synthesize(self, text: str) -> SynthesizedAudio:
-        """Sintetiza el texto de AURA a audio WAV con failover automático."""
+        """Sintetiza el texto de AURA a audio WAV con presupuesto rápido y failover."""
         clean_text = text.strip()
+        deadline = self._clock() + float(self._timeout_seconds)
+        primary_model = self._models[0]
         (audio_bytes, mime_type), used_model = execute_with_failover(
             self._models,
             self._max_retries,
             self._base_delay,
-            lambda model: self._synthesize_with_model(model, clean_text),
+            lambda model: self._synthesize_with_model(
+                model,
+                clean_text,
+                deadline,
+                is_first_model=(model == primary_model),
+            ),
         )
         return SynthesizedAudio(audio_bytes=audio_bytes, mime_type=mime_type, model_used=used_model)
 
-    def _synthesize_with_model(self, model: str, text: str) -> tuple[bytes, str]:
-        client = self._client()
+    def _synthesize_with_model(
+        self,
+        model: str,
+        text: str,
+        deadline: float,
+        is_first_model: bool,
+    ) -> tuple[bytes, str]:
+        remaining = deadline - self._clock()
+        if not is_first_model and remaining <= 0.5:
+            raise AiProviderUnavailableError(
+                message="Presupuesto de tiempo de Gemini TTS agotado.",
+                context={"model": model, "status_code": 504},
+            )
+        effective_timeout = max(1, math.ceil(remaining))
+        client = self._client(effective_timeout)
         try:
             if "2.5" in model:
                 return self._call_legacy_tts(client, model, text)
-            return self._call_interactions_tts(client, model, text)
+            return self._call_interactions_tts(client, model, text, max(1.0, remaining))
         except FdcDomainError:
             raise
         except Exception as exc:
@@ -99,20 +136,27 @@ class GeminiTtsAdapter:
                 context={"reason": str(exc), "model": model, "status_code": status_code},
             ) from exc
 
-    def _call_interactions_tts(self, client: Any, model: str, text: str) -> tuple[bytes, str]:
+    def _call_interactions_tts(
+        self,
+        client: Any,
+        model: str,
+        text: str,
+        timeout_seconds: float,
+    ) -> tuple[bytes, str]:
         interaction = client.interactions.create(
             model=model,
             input=[
                 {
                     "type": "text",
                     "text": text,
-                    "annotations": [{"type": "speech_metadata", "style": _FORMAL_STYLE}],
+                    "annotations": [{"type": "speech_metadata", "style": _AURA_VOCAL_STYLE}],
                 }
             ],
-            generation_config={"speech_config": {"voice": self._voice, "language": "es-CO"}},
-            response_modalities=["AUDIO"],
+            generation_config={"speech_config": [{"voice": self._voice, "language": "es-CO"}]},
+            response_modalities=["audio"],
             response_format={"type": "audio", "mime_type": "audio/wav"},
-            timeout=float(self._timeout_seconds),
+            api_version="v1beta",
+            timeout=timeout_seconds,
         )
         audio = getattr(interaction, "output_audio", None)
         raw_data = getattr(audio, "data", None)
@@ -130,7 +174,7 @@ class GeminiTtsAdapter:
 
         response = client.models.generate_content(
             model=model,
-            contents=f"Lee con tono académico formal y pausado en español: {text}",
+            contents=f"{_LEGACY_TTS_DIRECTION}\n\n{text}",
             config=types.GenerateContentConfig(
                 response_modalities=["AUDIO"],
                 speech_config=types.SpeechConfig(

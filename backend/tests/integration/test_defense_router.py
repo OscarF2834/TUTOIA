@@ -86,6 +86,9 @@ def test_complete_four_question_defense_flow_with_tts_audio_and_text(
             assert body["overall_score"] == expected_overall
 
     assert len(fake_tts_adapter.calls) == 4
+    assert "UTS" in session["active_question_text"]
+    assert "u te ese" in fake_tts_adapter.calls[0]
+    assert "UTS" not in fake_tts_adapter.calls[0]
     hydrated = client.get(f"/api/v1/defense/sessions/{sid}").json()
     assert hydrated["state"] == "COMPLETED"
     assert len(hydrated["turns"]) == 4

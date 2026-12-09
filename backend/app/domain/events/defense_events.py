@@ -35,3 +35,13 @@ class DefenseSessionCompletedEvent:
     overall_score: float
     verdict: str
     occurred_at: datetime
+
+
+@dataclass(frozen=True)
+class DefenseAiFallbackTriggeredEvent:
+    """Emitido cuando el diálogo IA degrada al evaluador heurístico local (RNF-04)."""
+
+    operation: str
+    primary_error: str
+    fallback_model: str
+    occurred_at: datetime

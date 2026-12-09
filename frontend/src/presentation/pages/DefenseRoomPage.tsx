@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, ArrowLeft, Bot, GraduationCap, Play } from "lucide-react";
+import { AlertCircle, ArrowLeft, Bot, GraduationCap, Info, Play } from "lucide-react";
 import type { DefenseState, JuryProfile } from "@/domain/models/defense";
 import {
   DEFENSE_STATE_LABELS,
@@ -34,8 +34,11 @@ export default function DefenseRoomPage({
     isHydrating,
     isCreating,
     isSubmittingTurn,
+    hasPendingAudioRetry,
+    fallbackNotice,
     exportingFormat,
     exportError,
+    isLoadingSpeech,
     isAuraSpeaking,
     needsPlayGesture,
     isRecording,
@@ -50,6 +53,7 @@ export default function DefenseRoomPage({
     exportActa,
     repeatQuestion,
     startMic,
+    retryPendingAudioTurn,
     stopAndSubmitMic,
     restartMic,
     toggleAutoSubmit,
@@ -61,11 +65,13 @@ export default function DefenseRoomPage({
 
   const visualState: DefenseState = isSubmittingTurn
     ? "EVALUATING_TURN"
-    : isAuraSpeaking
-      ? "AURA_SPEAKING"
-      : isRecording
-        ? "LISTENING_STUDENT"
-        : (session?.state ?? "PREPARING");
+    : isLoadingSpeech
+      ? "PREPARING"
+      : isAuraSpeaking
+        ? "AURA_SPEAKING"
+        : isRecording
+          ? "LISTENING_STUDENT"
+          : (session?.state ?? "PREPARING");
 
   const currentQuestion = session?.plannedQuestions[session.currentQuestionIndex];
   const fdcType = fdcDocument?.fdcType ?? "FDC_125";
@@ -121,6 +127,16 @@ export default function DefenseRoomPage({
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
             <span>{errorMessage}</span>
+          </div>
+        )}
+
+        {fallbackNotice && (
+          <div
+            role="status"
+            className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950 sm:text-sm"
+          >
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <span>{fallbackNotice}</span>
           </div>
         )}
 
@@ -187,6 +203,7 @@ export default function DefenseRoomPage({
                 {session.state === "COMPLETED" ? (
                   <DefenseFinalSummaryCard
                     session={session}
+                    isLoadingSpeech={isLoadingSpeech}
                     isAuraSpeaking={isAuraSpeaking}
                     exportingFormat={exportingFormat}
                     exportError={exportError}
@@ -229,13 +246,16 @@ export default function DefenseRoomPage({
                       isFollowUpPending={session.isFollowUpPending}
                       isRecording={isRecording}
                       isSubmitting={isSubmittingTurn}
+                      isLoadingSpeech={isLoadingSpeech}
                       isAuraSpeaking={isAuraSpeaking}
                       needsPlayGesture={needsPlayGesture}
+                      hasPendingAudioRetry={hasPendingAudioRetry}
                       elapsedSeconds={elapsedSeconds}
                       hasSpoken={hasSpoken}
                       silenceCountdownMs={silenceCountdownMs}
                       autoSubmitOnSilence={autoSubmitOnSilence}
                       onStartMic={startMic}
+                      onRetryPendingAudio={retryPendingAudioTurn}
                       onStopAndSubmitMic={stopAndSubmitMic}
                       onRestartMic={restartMic}
                       onToggleAutoSubmit={toggleAutoSubmit}
@@ -251,7 +271,11 @@ export default function DefenseRoomPage({
                   state={visualState}
                   audioLevel={audioLevel}
                   frequencyBins={frequencyBins}
-                  statusLabel={DEFENSE_STATE_LABELS[visualState]}
+                  statusLabel={
+                    isLoadingSpeech
+                      ? "Preparando voz de AURA…"
+                      : DEFENSE_STATE_LABELS[visualState]
+                  }
                   subLabel={
                     session.state === "COMPLETED"
                       ? "Evaluación consolidada lista"

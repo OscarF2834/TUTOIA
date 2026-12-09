@@ -41,11 +41,17 @@ class Settings(BaseSettings):
     GEMINI_ANALYSIS_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_DIALOG_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_FALLBACK_MODELS: str = "gemini-3.8-flash"
+    GEMINI_DIALOG_FALLBACK_MODELS: str = "gemini-3.8-flash,gemini-2.5-flash"
+    GEMINI_TRANSCRIBE_FALLBACK_MODELS: str = "gemini-3.8-flash,gemini-2.5-flash"
     GEMINI_TTS_MODEL: str = "gemini-3.8-flash-lite-tts"
     GEMINI_TTS_FALLBACK_MODELS: str = "gemini-2.5-flash-preview-tts"
-    GEMINI_TTS_VOICE: str = "Charon"
-    TTS_PROVIDER: str = "edge"
-    EDGE_TTS_VOICE: str = "es-CO-GonzaloNeural"
+    GEMINI_TTS_VOICE: str = "Aoede"
+    GEMINI_TTS_TIMEOUT_SECONDS: int = Field(default=15, ge=5, le=30)
+    GEMINI_TTS_MAX_RETRIES: int = Field(default=0, ge=0, le=2)
+    TTS_PROVIDER: str = "gemini"
+    EDGE_TTS_VOICE: str = "es-CO-SalomeNeural"
+    EDGE_TTS_RATE: str = "-6%"
+    EDGE_TTS_PITCH: str = "-3Hz"
     GEMINI_TRANSCRIBE_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_MAX_RETRIES: int = Field(default=1, ge=0)
     GEMINI_RETRY_BASE_DELAY_SECONDS: float = Field(default=1.5, ge=0.0)
@@ -77,7 +83,7 @@ class Settings(BaseSettings):
     @property
     def gemini_dialog_fallback_models(self) -> list[str]:
         """Modelos de respaldo para generación de preguntas y evaluación oral."""
-        return _parse_model_csv(self.GEMINI_FALLBACK_MODELS, self.GEMINI_DIALOG_MODEL)
+        return _parse_model_csv(self.GEMINI_DIALOG_FALLBACK_MODELS, self.GEMINI_DIALOG_MODEL)
 
     @property
     def gemini_tts_fallback_models(self) -> list[str]:
@@ -87,7 +93,7 @@ class Settings(BaseSettings):
     @property
     def gemini_transcribe_fallback_models(self) -> list[str]:
         """Modelos de respaldo para transcripción multimodal de audio (STT)."""
-        return _parse_model_csv(self.GEMINI_FALLBACK_MODELS, self.GEMINI_TRANSCRIBE_MODEL)
+        return _parse_model_csv(self.GEMINI_TRANSCRIBE_FALLBACK_MODELS, self.GEMINI_TRANSCRIBE_MODEL)
 
     @property
     def fdc_max_upload_bytes(self) -> int:

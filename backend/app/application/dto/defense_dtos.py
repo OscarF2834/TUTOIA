@@ -40,6 +40,8 @@ class DefenseSessionView:
     turns: list[DefenseTurn]
     active_question_text: str
     is_follow_up_pending: bool
+    ai_fallback_used: bool = False
+    evaluation_model_used: str = ""
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,8 @@ class TurnSubmissionResult:
     next_question_text: str | None
     is_follow_up_pending: bool
     is_completed: bool
+    ai_fallback_used: bool = False
+    evaluation_model_used: str = ""
 
 
 @dataclass(frozen=True)

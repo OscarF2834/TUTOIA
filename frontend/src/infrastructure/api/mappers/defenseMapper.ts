@@ -67,6 +67,8 @@ export interface DefenseSessionResponseDto {
   turns: DefenseTurnDto[];
   overall_score: number | null;
   final_summary: FinalDefenseSummaryDto | null;
+  ai_fallback_used?: boolean;
+  evaluation_model_used?: string;
   created_at: string;
   completed_at: string | null;
 }
@@ -81,6 +83,8 @@ export interface TurnSubmissionResponseDto {
   is_completed: boolean;
   overall_score: number | null;
   final_summary: FinalDefenseSummaryDto | null;
+  ai_fallback_used?: boolean;
+  evaluation_model_used?: string;
 }
 
 function mapPlannedQuestion(dto: PlannedQuestionDto): PlannedQuestion {
@@ -156,6 +160,8 @@ export function mapDefenseSessionDtoToDomain(dto: DefenseSessionResponseDto): De
     turns: dto.turns.map(mapTurn),
     overallScore: dto.overall_score,
     finalSummary: dto.final_summary ? mapFinalSummary(dto.final_summary) : null,
+    aiFallbackUsed: dto.ai_fallback_used ?? false,
+    evaluationModelUsed: dto.evaluation_model_used ?? "",
     createdAt: dto.created_at,
     completedAt: dto.completed_at,
   };
@@ -172,6 +178,8 @@ export function mapTurnSubmissionDtoToDomain(dto: TurnSubmissionResponseDto): Tu
     isCompleted: dto.is_completed,
     overallScore: dto.overall_score,
     finalSummary: dto.final_summary ? mapFinalSummary(dto.final_summary) : null,
+    aiFallbackUsed: dto.ai_fallback_used ?? false,
+    evaluationModelUsed: dto.evaluation_model_used ?? "",
   };
 }
 
@@ -194,6 +202,8 @@ export function mergeTurnSubmissionIntoSession(
     turns,
     overallScore: result.overallScore,
     finalSummary: result.finalSummary ?? session.finalSummary,
+    aiFallbackUsed: result.aiFallbackUsed ?? false,
+    evaluationModelUsed: result.evaluationModelUsed ?? session.evaluationModelUsed,
     completedAt: result.isCompleted
       ? (session.completedAt ?? new Date().toISOString())
       : session.completedAt,

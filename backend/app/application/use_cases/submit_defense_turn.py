@@ -230,6 +230,8 @@ class SubmitDefenseTurnUseCase:
             next_question_text=None if is_completed else session.active_prompt_text(all_turns),
             is_follow_up_pending=False if is_completed else session.is_current_prompt_follow_up(all_turns),
             is_completed=is_completed,
+            ai_fallback_used=eval_result.model_used.startswith("heuristic"),
+            evaluation_model_used=eval_result.model_used,
         )
 
     @staticmethod

@@ -89,7 +89,10 @@ async def synthesize_aura_speech(
     return Response(
         content=audio.audio_bytes,
         media_type=audio.mime_type,
-        headers={"X-Tutoia-Tts-Model": audio.model_used},
+        headers={
+            "X-Tutoia-Tts-Model": audio.model_used,
+            "Access-Control-Expose-Headers": "X-Tutoia-Tts-Model",
+        },
     )
 
 

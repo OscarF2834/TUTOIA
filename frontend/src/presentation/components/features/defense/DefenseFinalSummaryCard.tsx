@@ -16,6 +16,7 @@ import { Badge, Button, Card, ProgressBar } from "@/presentation/components/ui";
 
 export interface DefenseFinalSummaryCardProps {
   session: DefenseSession;
+  isLoadingSpeech?: boolean;
   isAuraSpeaking: boolean;
   exportingFormat: ActaExportFormat | null;
   exportError: string | null;
@@ -27,6 +28,7 @@ export interface DefenseFinalSummaryCardProps {
 
 export function DefenseFinalSummaryCard({
   session,
+  isLoadingSpeech = false,
   isAuraSpeaking,
   exportingFormat,
   exportError,
@@ -130,11 +132,16 @@ export function DefenseFinalSummaryCard({
             type="button"
             variant="secondary"
             size="sm"
-            disabled={isAuraSpeaking}
+            disabled={isAuraSpeaking || isLoadingSpeech}
+            isLoading={isLoadingSpeech}
             onClick={onReplayClosing}
             leftIcon={<Volume2 className="h-3.5 w-3.5" />}
           >
-            Escuchar cierre
+            {isLoadingSpeech
+              ? "Cargando audio…"
+              : isAuraSpeaking
+                ? "Reproduciendo…"
+                : "Escuchar cierre"}
           </Button>
         </div>
 

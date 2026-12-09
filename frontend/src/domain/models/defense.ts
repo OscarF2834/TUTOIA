@@ -67,6 +67,8 @@ export interface DefenseSession {
   turns: DefenseTurn[];
   overallScore: number | null;
   finalSummary: FinalDefenseSummary | null;
+  aiFallbackUsed?: boolean;
+  evaluationModelUsed?: string;
   createdAt: string;
   completedAt: string | null;
 }
@@ -81,6 +83,8 @@ export interface TurnSubmissionResult {
   isCompleted: boolean;
   overallScore: number | null;
   finalSummary: FinalDefenseSummary | null;
+  aiFallbackUsed?: boolean;
+  evaluationModelUsed?: string;
 }
 
 export interface CreateDefenseSessionRequest {

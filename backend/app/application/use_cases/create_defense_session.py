@@ -97,4 +97,6 @@ class CreateDefenseSessionUseCase:
             turns=[],
             active_question_text=session.active_prompt_text([]),
             is_follow_up_pending=False,
+            ai_fallback_used=prep.model_used.startswith("heuristic"),
+            evaluation_model_used=prep.model_used,
         )

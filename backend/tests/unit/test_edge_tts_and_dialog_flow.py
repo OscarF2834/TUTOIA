@@ -75,13 +75,15 @@ def _sample_project_and_analysis(doc_id=None) -> tuple[Project, FdcAnalysis]:
     return project, analysis
 
 
-def test_edge_tts_adapter_synthesizes_colombian_male_voice(monkeypatch) -> None:
+def test_edge_tts_adapter_synthesizes_colombian_female_voice(monkeypatch) -> None:
     captured: dict[str, str] = {}
 
     class _FakeCommunicate:
-        def __init__(self, text: str, voice: str) -> None:
+        def __init__(self, text: str, voice: str, rate: str = "+0%", pitch: str = "+0Hz") -> None:
             captured["text"] = text
             captured["voice"] = voice
+            captured["rate"] = rate
+            captured["pitch"] = pitch
 
         async def stream(self):
             yield {"type": "audio", "data": b"ID3_MP3_PART1"}
@@ -89,13 +91,15 @@ def test_edge_tts_adapter_synthesizes_colombian_male_voice(monkeypatch) -> None:
             yield {"type": "audio", "data": b"_PART2"}
 
     monkeypatch.setitem(sys.modules, "edge_tts", SimpleNamespace(Communicate=_FakeCommunicate))
-    adapter = EdgeTtsAdapter(voice="es-CO-GonzaloNeural")
+    adapter = EdgeTtsAdapter()
     result = adapter.synthesize("Hola Pedro, bienvenido a tu sustentación.")
 
     assert result.mime_type == "audio/mpeg"
-    assert result.model_used == "edge-tts:es-CO-GonzaloNeural"
+    assert result.model_used == "edge-tts:es-CO-SalomeNeural"
     assert result.audio_bytes == b"ID3_MP3_PART1_PART2"
-    assert captured["voice"] == "es-CO-GonzaloNeural"
+    assert captured["voice"] == "es-CO-SalomeNeural"
+    assert captured["rate"] == "-6%"
+    assert captured["pitch"] == "-3Hz"
 
 
 def test_fallback_tts_adapter_uses_secondary_on_primary_failure() -> None:
@@ -240,6 +244,9 @@ def test_dialog_adapter_calibrates_fdc_124_standard_vs_fdc_125_rigorous() -> Non
         DefensePreparationInput(project, FdcType.FDC_124, analysis, JuryStrategyFactory.create(JuryProfile.ESTANDAR_UTS))
     )
     assert plan_124.questions[0].source_section == "Descripción del problema · F-DC-124"
+    assert "profesora universitaria" in calls[0]["system_instruction"]
+    assert "masculino" not in calls[0]["system_instruction"]
+    assert "1 o 2 oraciones cortas" in calls[0]["system_instruction"]
     assert "ENFOQUE PROSPECTIVO/FUTURO" in calls[0]["system_instruction"]
     assert "no fiscalizador" in calls[0]["system_instruction"]
     assert "vacios_detectados" not in calls[0]["input"]

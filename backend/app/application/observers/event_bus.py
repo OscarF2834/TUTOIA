@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.domain.events.defense_events import (
+    DefenseAiFallbackTriggeredEvent,
     DefenseSessionCompletedEvent,
     DefenseSessionCreatedEvent,
     DefenseTurnEvaluatedEvent,
@@ -90,4 +91,12 @@ class AuditLogObserver:
             event.evaluator_role,
             event.weighted_score,
             event.human_verdict,
+        )
+
+    def on_defense_ai_fallback(self, event: DefenseAiFallbackTriggeredEvent) -> None:
+        audit_logger.warning(
+            "Contingencia diálogo IA activada | op=%s | fallback=%s | primary_error=%s",
+            event.operation,
+            event.fallback_model,
+            event.primary_error,
         )

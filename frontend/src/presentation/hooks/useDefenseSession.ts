@@ -16,6 +16,17 @@ function extractErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Ocurrió un error inesperado en la sala AURA.";
 }
 
+interface PendingAudioTurn {
+  sessionId: string;
+  blob: Blob;
+  filename: string;
+}
+
+const LOCAL_PLAN_FALLBACK_NOTICE =
+  "Modo de contingencia local activo: las preguntas base se prepararon localmente desde el FDC para no interrumpir la sustentación.";
+const LOCAL_EVAL_FALLBACK_NOTICE =
+  "Turno evaluado en modo de contingencia local según la rúbrica UTS debido a alta demanda temporal en la nube.";
+
 export interface InitialDefenseParams {
   sessionId?: string | null;
   fdcDocumentId?: string | null;
@@ -28,6 +39,8 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
   const [isHydrating, setIsHydrating] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [isSubmittingTurn, setIsSubmittingTurn] = useState(false);
+  const [pendingAudioTurn, setPendingAudioTurn] = useState<PendingAudioTurn | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [exportingFormat, setExportingFormat] = useState<ActaExportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -51,6 +64,7 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
 
   const audio = useDefenseAudio({
     onAudioReady: (sessionId, blob, filename) => {
+      setPendingAudioTurn({ sessionId, blob, filename });
       void submitTurnRef.current(sessionId, () =>
         tutoiaApi.submitAudioTurn(sessionId, blob, filename),
       );
@@ -79,6 +93,8 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
       try {
         const result = await requestFn();
         if (!mountedRef.current) return true;
+        setPendingAudioTurn(null);
+        setFallbackNotice(result.aiFallbackUsed ? LOCAL_EVAL_FALLBACK_NOTICE : null);
         const currentSession = sessionRef.current;
         const updated = currentSession
           ? syncSession(mergeTurnSubmissionIntoSession(currentSession, result))
@@ -114,12 +130,15 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
       audioRef.current?.unlockAudio();
       audioRef.current?.stopAll();
       setIsCreating(true);
+      setPendingAudioTurn(null);
+      setFallbackNotice(null);
       setErrorMessage(null);
       try {
         const created = await tutoiaApi.createSession({ fdcDocumentId, juryProfile });
         if (!mountedRef.current) return;
         window.sessionStorage.setItem(DEFENSE_SESSION_KEY, created.sessionId);
         window.sessionStorage.setItem(LAST_FDC_KEY, created.fdcDocumentId);
+        setFallbackNotice(created.aiFallbackUsed ? LOCAL_PLAN_FALLBACK_NOTICE : null);
         syncSession(created);
         setIsCreating(false);
         void loadFdcMetadata(created.fdcDocumentId);
@@ -212,9 +231,19 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
     [applyTurnSubmission, audio],
   );
 
+  const retryPendingAudioTurn = useCallback(() => {
+    if (!pendingAudioTurn || isSubmittingTurn) return;
+    const { sessionId, blob, filename } = pendingAudioTurn;
+    void applyTurnSubmission(sessionId, () =>
+      tutoiaApi.submitAudioTurn(sessionId, blob, filename),
+    );
+  }, [applyTurnSubmission, isSubmittingTurn, pendingAudioTurn]);
+
   const resetDefenseSession = useCallback(() => {
     audio.stopAll();
     window.sessionStorage.removeItem(DEFENSE_SESSION_KEY);
+    setPendingAudioTurn(null);
+    setFallbackNotice(null);
     syncSession(null);
     setExportError(null);
     setErrorMessage(null);
@@ -243,8 +272,11 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
     isHydrating,
     isCreating,
     isSubmittingTurn,
+    hasPendingAudioRetry: pendingAudioTurn !== null,
+    fallbackNotice,
     exportingFormat,
     exportError,
+    isLoadingSpeech: audio.isLoadingSpeech,
     isAuraSpeaking: audio.isAuraSpeaking,
     needsPlayGesture: audio.needsPlayGesture,
     isRecording: audio.isRecording,
@@ -266,10 +298,12 @@ export function useDefenseSession(initialParams: InitialDefenseParams = {}) {
     startMic: () => {
       const active = sessionRef.current;
       if (active) {
+        setPendingAudioTurn(null);
         setErrorMessage(null);
         audio.startMic(active.sessionId);
       }
     },
+    retryPendingAudioTurn,
     stopAndSubmitMic: audio.stopAndSubmitMic,
     restartMic: audio.restartMic,
     toggleAutoSubmit: audio.toggleAutoSubmit,

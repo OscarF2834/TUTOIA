@@ -6,6 +6,22 @@ from app.domain.entities.fdc_document import FdcType
 from app.domain.strategies.defense_stage_policy import resolve_defense_stage_policy
 
 
+_ORAL_QUESTION_STYLE = (
+    "Estilo oral para preguntas base: redacta 1 o 2 oraciones cortas y claras por intervención "
+    "(máximo 35 a 45 palabras) y formula una sola pregunta concreta por turno. "
+    "Usa conectores de apertura cálidos ('Cuéntame...', 'Explícanos...', 'Hablemos ahora de...') "
+    "y puntuación sencilla con comas y puntos breves. Prohibido iniciar una pregunta base con frases "
+    "reactivas como 'Entiendo lo que planteas', y prohibido usar listas, viñetas, Markdown o múltiples preguntas."
+)
+
+_ORAL_EVALUATION_STYLE = (
+    "Estilo oral para transiciones y contrapreguntas: redacta 1 o 2 oraciones cortas y claras "
+    "(máximo 35 palabras). Usa conectores cálidos reactivos ('Muy bien, ahora miremos...', "
+    "'Entiendo lo que planteas...') con puntuación sencilla para generar pausas cómodas al hablar. "
+    "Prohibido usar listas, viñetas, Markdown o paréntesis extensos."
+)
+
+
 def _team_eval_note(student_name: str, is_team: bool) -> str:
     if not is_team:
         return ""
@@ -90,10 +106,11 @@ class StandardUtsJuryStrategy(JuryProfileStrategy):
         stage_label = "F-DC-124 (propuesta)" if fdc_type == FdcType.FDC_124 else "F-DC-125 (informe final)"
         address = f"el equipo ({student_name})" if is_team else student_name
         return (
-            f"Actúa como un docente jurado real de las UTS dialogando con {address} sobre su {stage_label}: "
+            f"Actúa como una profesora y docente jurado real de las UTS dialogando con {address} sobre su {stage_label}: "
             "tono cercano, respetuoso, fluido y formativo (no fiscalizador ni adversarial). "
             "Formula 4 preguntas base abiertas, claras y directas sobre el contenido real del documento para que "
-            f"{student_name} exponga y defienda su trabajo con naturalidad, sin convertir las preguntas base en ataques."
+            f"{student_name} exponga y defienda su trabajo con naturalidad, sin convertir las preguntas base en ataques. "
+            f"{_ORAL_QUESTION_STYLE}"
         )
 
     def build_turn_evaluation_guidance(
@@ -101,11 +118,12 @@ class StandardUtsJuryStrategy(JuryProfileStrategy):
     ) -> str:
         stage_rules = resolve_defense_stage_policy(fdc_type).build_evaluation_stage_rules()
         return (
-            f"Evalúa con objetividad, criterio formativo y calidez académica la intervención de {student_name}. "
+            f"Evalúa como profesora jurado con objetividad, criterio formativo y calidez académica la intervención de {student_name}. "
             f"{stage_rules} "
             "Usa focos_aclaracion_apoyo únicamente como contexto auxiliar para proponer una contrapregunta puntual y "
             "constructiva solo si la respuesta fue muy vaga, incompleta o contradictoria frente a su propio documento (nota < 3.5). "
-            "Redacta una transición humana breve y cordial reaccionando a lo dicho antes de avanzar."
+            "Redacta una transición humana breve y cordial reaccionando a lo dicho antes de avanzar. "
+            f"{_ORAL_EVALUATION_STYLE}"
             f"{_team_eval_note(student_name, is_team)}"
         )
 
@@ -135,9 +153,10 @@ class RigorousTechnicalJuryStrategy(JuryProfileStrategy):
         stage_label = "F-DC-124 (propuesta técnica)" if fdc_type == FdcType.FDC_124 else "F-DC-125 (informe final técnico)"
         address = f"el equipo ({student_name})" if is_team else student_name
         return (
-            f"Actúa como jurado técnico riguroso pero respetuoso y dialogante de las UTS conversando con {address} "
+            f"Actúa como una profesora y jurado técnica rigurosa pero respetuosa y dialogante de las UTS conversando con {address} "
             f"sobre su {stage_label}. Respeta estrictamente la etapa del documento, pero profundiza en riesgos técnicos, "
-            "supuestos de diseño y focos críticos presentes en vacios_detectados."
+            "supuestos de diseño y focos críticos presentes en vacios_detectados. "
+            f"{_ORAL_QUESTION_STYLE}"
         )
 
     def build_turn_evaluation_guidance(
@@ -145,9 +164,10 @@ class RigorousTechnicalJuryStrategy(JuryProfileStrategy):
     ) -> str:
         stage_rules = resolve_defense_stage_policy(fdc_type).build_evaluation_stage_rules()
         return (
-            f"Contrasta con rigor técnico y claridad conceptual la respuesta de {student_name} frente a su documento. "
+            f"Como profesora jurado técnica, contrasta con rigor técnico y claridad conceptual la respuesta de {student_name} frente a su documento. "
             f"{stage_rules} "
             "Penaliza respuestas genéricas sin sustento en el documento o en ingeniería, reconoce brevemente lo acertado "
-            "en la transición humana y solicita aclaración técnica directa si la nota es inferior a 4.2."
+            "en la transición humana y solicita aclaración técnica directa si la nota es inferior a 4.2. "
+            f"{_ORAL_EVALUATION_STYLE}"
             f"{_team_eval_note(student_name, is_team)}"
         )

@@ -53,7 +53,12 @@ _TRANSIENT_MARKERS = (
 )
 
 
-def build_gemini_client(api_key: str, timeout_seconds: int, model_hint: str) -> Any:
+def build_gemini_client(
+    api_key: str,
+    timeout_seconds: int,
+    model_hint: str,
+    api_version: str | None = None,
+) -> Any:
     """Construye cliente google-genai con timeout explícito y sin reintentos SDK."""
     clean_key = api_key.strip()
     if not clean_key:
@@ -64,10 +69,13 @@ def build_gemini_client(api_key: str, timeout_seconds: int, model_hint: str) -> 
     from google import genai
     from google.genai import types
 
-    opts = types.HttpOptions(
-        timeout=timeout_seconds * 1000,
-        retry_options=types.HttpRetryOptions(attempts=1),
-    )
+    http_kwargs: dict[str, Any] = {
+        "timeout": timeout_seconds * 1000,
+        "retry_options": types.HttpRetryOptions(attempts=1),
+    }
+    if api_version:
+        http_kwargs["api_version"] = api_version
+    opts = types.HttpOptions(**http_kwargs)
     return genai.Client(api_key=clean_key, http_options=opts)
 
 

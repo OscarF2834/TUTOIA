@@ -21,11 +21,14 @@ export interface UseDefenseAudioOptions {
   onSpeechFinished?: (session: DefenseSession) => void;
 }
 
+const MAX_CACHED_PROMPTS = 20;
+
 export function useDefenseAudio({
   onAudioReady,
   onAudioError,
   onSpeechFinished,
 }: UseDefenseAudioOptions) {
+  const [isLoadingSpeech, setIsLoadingSpeech] = useState(false);
   const [isAuraSpeaking, setIsAuraSpeaking] = useState(false);
   const [needsPlayGesture, setNeedsPlayGesture] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -34,6 +37,7 @@ export function useDefenseAudio({
 
   const playerRef = useRef<AuraAudioPlayerAdapter | null>(null);
   const recorderRef = useRef<InteractiveMicRecorderAdapter | null>(null);
+  const audioCacheRef = useRef<Map<string, Blob>>(new Map());
   const mountedRef = useRef(true);
   const speakRunRef = useRef(0);
   const lastSpokenKeyRef = useRef<string | null>(null);
@@ -96,19 +100,39 @@ export function useDefenseAudio({
       recorder.cancel();
       setIsRecording(false);
       const runId = ++speakRunRef.current;
-      setIsAuraSpeaking(true);
+      const cacheKey = `${targetSession.sessionId}:${promptText}`;
+      const cachedBlob = audioCacheRef.current.get(cacheKey);
+      setIsLoadingSpeech(!cachedBlob);
+      setIsAuraSpeaking(Boolean(cachedBlob));
       setNeedsPlayGesture(false);
 
+      const fetchPromptAudio = async (): Promise<Blob> => {
+        if (cachedBlob) return cachedBlob;
+        const blob = await tutoiaApi.synthesizeSpeech(targetSession.sessionId, promptText);
+        if (audioCacheRef.current.size >= MAX_CACHED_PROMPTS) {
+          const oldestKey = audioCacheRef.current.keys().next().value;
+          if (oldestKey !== undefined) audioCacheRef.current.delete(oldestKey);
+        }
+        audioCacheRef.current.set(cacheKey, blob);
+        return blob;
+      };
+
       const outcome = await player.playPrompt(
-        () => tutoiaApi.synthesizeSpeech(targetSession.sessionId, promptText),
+        fetchPromptAudio,
         promptText,
         (audioLevel, frequencyBins) => {
           if (!mountedRef.current || runId !== speakRunRef.current) return;
           setTelemetry({ ...IDLE_DEFENSE_TELEMETRY, audioLevel, frequencyBins });
         },
+        () => {
+          if (!mountedRef.current || runId !== speakRunRef.current) return;
+          setIsLoadingSpeech(false);
+          setIsAuraSpeaking(true);
+        },
       );
 
       if (!mountedRef.current || runId !== speakRunRef.current) return;
+      setIsLoadingSpeech(false);
       setIsAuraSpeaking(false);
       if (outcome === "blocked") {
         lastSpokenKeyRef.current = null;
@@ -126,9 +150,11 @@ export function useDefenseAudio({
 
   const stopAll = useCallback(() => {
     lastSpokenKeyRef.current = null;
+    speakRunRef.current += 1;
     recorderRef.current?.cancel();
     playerRef.current?.stop();
     setIsRecording(false);
+    setIsLoadingSpeech(false);
     setIsAuraSpeaking(false);
     setNeedsPlayGesture(false);
     setTelemetry(IDLE_DEFENSE_TELEMETRY);
@@ -144,6 +170,7 @@ export function useDefenseAudio({
   }, []);
 
   return {
+    isLoadingSpeech,
     isAuraSpeaking,
     needsPlayGesture,
     isRecording,
@@ -154,7 +181,9 @@ export function useDefenseAudio({
     speakPrompt,
     startMic: (sessionId: string) => {
       void playerRef.current?.unlock();
+      speakRunRef.current += 1;
       playerRef.current?.stop();
+      setIsLoadingSpeech(false);
       setIsAuraSpeaking(false);
       void startMic(sessionId);
     },
