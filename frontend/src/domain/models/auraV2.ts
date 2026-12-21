@@ -39,7 +39,18 @@ export type AuraV2Stage =
   | "DOCUMENT_ERROR"
   | "DOCUMENT_READY_FOR_ANALYSIS"
   | "ANALYZING_DOCUMENT"
-  | "DOCUMENT_SUMMARY";
+  | "DOCUMENT_SUMMARY"
+  | "AWAITING_READY_CONFIRM"
+  | "PREPARING_DEFENSE";
+
+export type ReadyMicStatus =
+  | "idle"
+  | "prompting"
+  | "listening"
+  | "denied"
+  | "unsupported"
+  | "paused"
+  | "error";
 
 export type AuraV2SseEventType =
   | "document_received"

@@ -1,22 +1,17 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import {
-  IDLE_AURA_V2_TELEMETRY,
-  type AuraV2AudioTelemetry,
-  type AuraV2ScriptId,
-  type AuraV2SelectedDocument,
-  type AuraV2VoicePlaybackStatus,
-} from "@/domain/models/auraV2";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { AuraV2ScriptId, AuraV2SelectedDocument } from "@/domain/models/auraV2";
 import { validateFdcFile } from "@/domain/rules/fdcFileRules";
 import {
   createInitialAuraV2Snapshot,
   transitionAuraV2State,
 } from "@/domain/states/auraV2StateMachine";
-import { tutoiaApi } from "@/infrastructure/api/TutoiaApiFacade";
-import { AuraV2VoiceController } from "@/infrastructure/audio/AuraV2VoiceController";
 import {
   buildCompletedSpeechRequest,
+  buildReadyConfirmationSpeechRequest,
   useAuraV2Analysis,
 } from "@/presentation/hooks/useAuraV2Analysis";
+import { useAuraV2Confirmation } from "@/presentation/hooks/useAuraV2Confirmation";
+import { useAuraV2VoicePlayback } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
 function extractExtension(filename: string): string {
   const dotIdx = filename.lastIndexOf(".");
@@ -29,29 +24,39 @@ export function useAuraV2Experience() {
     undefined,
     createInitialAuraV2Snapshot,
   );
-  const [isMuted, setIsMuted] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState<AuraV2VoicePlaybackStatus | null>(null);
   const [selectedDocument, setSelectedDocument] = useState<AuraV2SelectedDocument | null>(null);
-  const [isSpeakingDocumentPrompt, setIsSpeakingDocumentPrompt] = useState(false);
 
-  const telemetryRef = useRef<AuraV2AudioTelemetry>(IDLE_AURA_V2_TELEMETRY);
-  const controllerRef = useRef<AuraV2VoiceController | null>(null);
   const mountedRef = useRef(true);
   const didAutoAttemptRef = useRef(false);
+  const stageRef = useRef(snapshot.stage);
+  stageRef.current = snapshot.stage;
 
-  const getController = useCallback(() => {
-    if (!controllerRef.current) {
-      controllerRef.current = new AuraV2VoiceController(tutoiaApi);
-    }
-    return controllerRef.current;
-  }, []);
+  const voice = useAuraV2VoicePlayback();
+  const playReadyPromptRef = useRef<() => Promise<void>>(async () => {});
+  const confirmRef = useRef<ReturnType<typeof useAuraV2Confirmation> | null>(null);
 
-  const stopSpeech = useCallback(() => {
-    controllerRef.current?.stop((frame) => {
-      telemetryRef.current = frame;
-    });
-    setIsSpeakingDocumentPrompt(false);
-  }, []);
+  const settleConfirmation = useCallback(
+    (eventType: "CONFIRM_READY" | "REQUEST_MORE_TIME") => {
+      voice.stopSpeech();
+      confirmRef.current?.stopListening("paused");
+      dispatch({ type: eventType });
+    },
+    [voice],
+  );
+
+  const confirmation = useAuraV2Confirmation({
+    onListeningChange: (listening) => {
+      if (!mountedRef.current || stageRef.current !== "AWAITING_READY_CONFIRM") return;
+      dispatch({ type: listening ? "CONFIRM_LISTENING_STARTED" : "CONFIRM_LISTENING_STOPPED" });
+    },
+    onIntent: (intent) => {
+      if (!mountedRef.current || stageRef.current !== "AWAITING_READY_CONFIRM") return;
+      if (intent === "affirmative") settleConfirmation("CONFIRM_READY");
+      else if (intent === "negative") settleConfirmation("REQUEST_MORE_TIME");
+      else dispatch({ type: "CONFIRM_AMBIGUOUS" });
+    },
+  });
+  confirmRef.current = confirmation;
 
   const playContextScript = useCallback(
     async (
@@ -59,73 +64,60 @@ export function useAuraV2Experience() {
       params: Readonly<Record<string, string>> = {},
       isSummary = false,
     ) => {
-      const controller = getController();
-      const outcome = await controller.playScript(
-        scriptId,
-        {
-          onTelemetry: (frame) => {
-            telemetryRef.current = frame;
+      const outcome = await voice.playScript(scriptId, params, {
+        trackAsDocumentPrompt: !isSummary,
+        hooks: {
+          onStarted: () => {
+            if (isSummary) dispatch({ type: "SUMMARY_SPEECH_STARTED" });
           },
-          onPlaybackStart: (status) => {
-            if (!mountedRef.current) return;
-            setVoiceStatus(status);
-            if (isSummary) {
-              dispatch({ type: "SUMMARY_SPEECH_STARTED" });
-            } else {
-              setIsSpeakingDocumentPrompt(true);
-            }
+          onFinished: () => {
+            if (isSummary) dispatch({ type: "SUMMARY_SPEECH_ENDED" });
+          },
+          onFailed: () => {
+            if (isSummary) dispatch({ type: "SUMMARY_SPEECH_ENDED" });
           },
         },
-        params,
-        false,
-      );
+      });
       if (!mountedRef.current) return;
-      if (isSummary) {
-        dispatch({ type: "SUMMARY_SPEECH_ENDED" });
-      } else {
-        setIsSpeakingDocumentPrompt(false);
+
+      if (scriptId === "REQUEST_FDC_125") {
+        if (outcome === "failed") {
+          dispatch({
+            type: "DOCUMENT_PROMPT_FAILED",
+            reason: "No fue posible reproducir la solicitud de voz; puedes cargar tu F-DC-125.",
+          });
+        } else if (outcome === "tts" || outcome === "browser") {
+          dispatch({ type: "DOCUMENT_PROMPT_ENDED" });
+        }
+        return;
       }
-      if (outcome === "failed" && scriptId === "REQUEST_FDC_125") {
-        dispatch({
-          type: "DOCUMENT_PROMPT_FAILED",
-          reason: "No fue posible reproducir la solicitud de voz; puedes cargar tu F-DC-125.",
-        });
-      } else if (outcome === "tts" || outcome === "browser") {
-        if (scriptId === "REQUEST_FDC_125") dispatch({ type: "DOCUMENT_PROMPT_ENDED" });
+
+      if (
+        isSummary &&
+        outcome !== "cancelled" &&
+        metadataStatusRef.current === "ready" &&
+        stageRef.current === "DOCUMENT_SUMMARY"
+      ) {
+        dispatch({ type: "ENTER_READY_CONFIRM" });
+        await playReadyPromptRef.current();
       }
     },
-    [getController],
+    [voice],
   );
 
   const playWelcome = useCallback(async () => {
-    const controller = getController();
     dispatch({ type: "REQUEST_WELCOME_SPEECH" });
-    const outcome = await controller.playScript(
-      "WELCOME_INTRO",
-      {
-        onTelemetry: (frame) => {
-          telemetryRef.current = frame;
-        },
-        onPlaybackStart: (status) => {
-          if (!mountedRef.current) return;
-          setVoiceStatus(status);
-          dispatch({ type: "SPEECH_STARTED" });
-        },
+    const outcome = await voice.playScript("WELCOME_INTRO", {}, {
+      allowAutoplayBlocked: true,
+      hooks: {
+        onStarted: () => dispatch({ type: "SPEECH_STARTED" }),
       },
-      {},
-      true,
-    );
+    });
     if (!mountedRef.current) return;
     if (outcome === "blocked") {
       dispatch({ type: "AUTOPLAY_BLOCKED" });
     } else if (outcome === "failed") {
-      setVoiceStatus({
-        engine: "text-only",
-        modelUsed: "none",
-        fallbackReason: "audio_unavailable",
-        voiceName: null,
-        isLocalBrowserVoice: null,
-      });
+      voice.markAudioUnavailable();
       dispatch({
         type: "SPEECH_FAILED",
         reason: "El audio no está disponible en este momento; puedes leer la presentación y pulsar Continuar.",
@@ -133,7 +125,7 @@ export function useAuraV2Experience() {
     } else if (outcome === "tts" || outcome === "browser") {
       dispatch({ type: "SPEECH_ENDED" });
     }
-  }, [getController]);
+  }, [voice]);
 
   const analysis = useAuraV2Analysis({
     onStart: () => dispatch({ type: "START_ANALYSIS" }),
@@ -143,110 +135,113 @@ export function useAuraV2Experience() {
     onPlayScript: (scriptId, params, isSummary) => {
       void playContextScript(scriptId, params, isSummary);
     },
-    onStopSpeech: stopSpeech,
+    onStopSpeech: voice.stopSpeech,
   });
+
+  const metadataStatusRef = useRef(analysis.metadataStatus);
+  metadataStatusRef.current = analysis.metadataStatus;
+  const analysisResultRef = useRef(analysis.analysisResult);
+  analysisResultRef.current = analysis.analysisResult;
+
+  playReadyPromptRef.current = async () => {
+    confirmation.stopListening("idle");
+    const req = buildReadyConfirmationSpeechRequest(analysisResultRef.current);
+    const outcome = await voice.playScript(req.scriptId, req.params, {
+      hooks: {
+        onStarted: () => dispatch({ type: "CONFIRM_SPEECH_STARTED" }),
+      },
+    });
+    if (!mountedRef.current) return;
+    dispatch({ type: "CONFIRM_SPEECH_ENDED" });
+    if (outcome !== "cancelled" && stageRef.current === "AWAITING_READY_CONFIRM") {
+      confirmation.startListening();
+    }
+  };
 
   useEffect(() => {
     mountedRef.current = true;
-    const controller = getController();
-    const startTimer = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       if (!mountedRef.current || didAutoAttemptRef.current) return;
       didAutoAttemptRef.current = true;
       void playWelcome();
     }, 0);
     return () => {
-      window.clearTimeout(startTimer);
+      window.clearTimeout(timer);
       mountedRef.current = false;
       didAutoAttemptRef.current = false;
-      controller.dispose();
-      controllerRef.current = null;
-      telemetryRef.current = IDLE_AURA_V2_TELEMETRY;
     };
-  }, [getController, playWelcome]);
-
-  const handleToggleMute = useCallback(() => {
-    setIsMuted((prev) => {
-      const next = !prev;
-      controllerRef.current?.setMuted(next);
-      return next;
-    });
-  }, []);
-
-  const handleContinue = useCallback(() => {
-    stopSpeech();
-    dispatch({ type: "CONTINUE" });
-    void playContextScript("REQUEST_FDC_125", {}, false);
-  }, [playContextScript, stopSpeech]);
-
-  const handleFileChosen = useCallback((file: File) => {
-    const validationError = validateFdcFile(file);
-    if (validationError) {
-      setSelectedDocument(null);
-      dispatch({ type: "SELECT_DOCUMENT_INVALID", reason: validationError });
-      return;
-    }
-    setSelectedDocument({
-      file,
-      name: file.name,
-      sizeBytes: file.size,
-      extension: extractExtension(file.name),
-    });
-    dispatch({ type: "SELECT_DOCUMENT_VALID" });
-  }, []);
+  }, [playWelcome]);
 
   const handleClearFile = useCallback(() => {
-    stopSpeech();
+    voice.stopSpeech();
+    confirmation.reset();
     analysis.resetAnalysis();
     setSelectedDocument(null);
     dispatch({ type: "CLEAR_DOCUMENT" });
-  }, [analysis, stopSpeech]);
-
-  const handleStartAnalysis = useCallback(() => {
-    if (!selectedDocument) return;
-    void analysis.startAnalysis(selectedDocument.file);
-  }, [analysis, selectedDocument]);
+  }, [analysis, confirmation, voice]);
 
   const handleBackToWelcome = useCallback(() => {
     analysis.resetAnalysis();
-    stopSpeech();
+    confirmation.reset();
+    voice.stopSpeech();
     dispatch({ type: "BACK_TO_WELCOME" });
-  }, [analysis, stopSpeech]);
+  }, [analysis, confirmation, voice]);
+
+  const readySpeechParams = useMemo(
+    () => buildReadyConfirmationSpeechRequest(analysis.analysisResult).params,
+    [analysis.analysisResult],
+  );
 
   return {
-    stage: snapshot.stage,
-    visualState: snapshot.visualState,
-    isDocumentStage: snapshot.isDocumentStage,
-    isSummarySpeaking: snapshot.isSummarySpeaking,
-    canContinue: snapshot.canContinue,
-    lastNotice: snapshot.lastNotice,
-    isMuted,
-    isSpeakingDocumentPrompt,
-    voiceStatus,
+    ...snapshot,
+    isMuted: voice.isMuted,
+    isSpeakingDocumentPrompt: voice.isSpeakingDocumentPrompt,
+    voiceStatus: voice.voiceStatus,
+    telemetryRef: voice.telemetryRef,
     selectedDocument,
     progress: analysis.progress,
     analysisResult: analysis.analysisResult,
     completedDocId: analysis.completedDocId,
     metadataStatus: analysis.metadataStatus,
-    telemetryRef,
-    handleToggleMute,
+    readySpeechParams,
+    confirmMicStatus: confirmation.micStatus,
+    confirmMicSupported: confirmation.isSupported,
+    confirmInterimTranscript: confirmation.interimTranscript,
+    handleToggleMute: voice.toggleMute,
     handleReplay: () => {
-      if (snapshot.stage === "ANALYZING_DOCUMENT") return;
-      if (snapshot.stage === "DOCUMENT_SUMMARY") {
+      if (snapshot.stage === "ANALYZING_DOCUMENT" || snapshot.stage === "PREPARING_DEFENSE") return;
+      if (snapshot.stage === "AWAITING_READY_CONFIRM") void playReadyPromptRef.current();
+      else if (snapshot.stage === "DOCUMENT_SUMMARY") {
         const speech = buildCompletedSpeechRequest(analysis.analysisResult);
         void playContextScript(speech.scriptId, speech.params, true);
-      } else if (snapshot.isDocumentStage) {
-        void playContextScript("REQUEST_FDC_125", {}, false);
-      } else {
-        void playWelcome();
-      }
+      } else if (snapshot.isDocumentStage) void playContextScript("REQUEST_FDC_125", {}, false);
+      else void playWelcome();
     },
     handleActivateVoice: () => void playWelcome(),
-    handleContinue,
-    handleFileChosen,
+    handleContinue: () => {
+      voice.stopSpeech();
+      confirmation.reset();
+      dispatch({ type: "CONTINUE" });
+      void playContextScript("REQUEST_FDC_125", {}, false);
+    },
+    handleFileChosen: (file: File) => {
+      const error = validateFdcFile(file);
+      if (error) {
+        setSelectedDocument(null);
+        dispatch({ type: "SELECT_DOCUMENT_INVALID", reason: error });
+        return;
+      }
+      setSelectedDocument({ file, name: file.name, sizeBytes: file.size, extension: extractExtension(file.name) });
+      dispatch({ type: "SELECT_DOCUMENT_VALID" });
+    },
     handleClearFile,
-    handleStartAnalysis,
+    handleStartAnalysis: () => { if (selectedDocument) void analysis.startAnalysis(selectedDocument.file); },
     handleCancelAnalysis: analysis.cancelAnalysis,
     handleRetryMetadata: analysis.retryMetadata,
+    handleConfirmReady: () => settleConfirmation("CONFIRM_READY"),
+    handleNeedMoreTime: () => settleConfirmation("REQUEST_MORE_TIME"),
+    handleStartConfirmMic: confirmation.startListening,
+    handleStopConfirmMic: () => confirmation.stopListening("paused"),
     handleBackToWelcome,
   };
 }

@@ -21,6 +21,14 @@ export type AuraV2MachineEvent =
   | { readonly type: "ANALYSIS_FAILED"; readonly reason: string }
   | { readonly type: "SUMMARY_SPEECH_STARTED" }
   | { readonly type: "SUMMARY_SPEECH_ENDED" }
+  | { readonly type: "ENTER_READY_CONFIRM" }
+  | { readonly type: "CONFIRM_SPEECH_STARTED" }
+  | { readonly type: "CONFIRM_SPEECH_ENDED" }
+  | { readonly type: "CONFIRM_LISTENING_STARTED" }
+  | { readonly type: "CONFIRM_LISTENING_STOPPED" }
+  | { readonly type: "CONFIRM_READY" }
+  | { readonly type: "REQUEST_MORE_TIME" }
+  | { readonly type: "CONFIRM_AMBIGUOUS" }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export interface AuraV2MachineSnapshot {
@@ -31,6 +39,7 @@ export interface AuraV2MachineSnapshot {
   readonly autoplayBlocked: boolean;
   readonly isDocumentStage: boolean;
   readonly isSummarySpeaking: boolean;
+  readonly isConfirmListening: boolean;
   readonly lastNotice: string | null;
 }
 
@@ -42,11 +51,14 @@ const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
   "DOCUMENT_READY_FOR_ANALYSIS",
   "ANALYZING_DOCUMENT",
   "DOCUMENT_SUMMARY",
+  "AWAITING_READY_CONFIRM",
+  "PREPARING_DEFENSE",
 ]);
 
 export function deriveVisualStateForStage(
   stage: AuraV2Stage,
   isSummarySpeaking = false,
+  isConfirmListening = false,
 ): AuraV2VisualState {
   switch (stage) {
     case "WELCOME_PREPARING_SPEECH":
@@ -57,6 +69,11 @@ export function deriveVisualStateForStage(
       return "hablando";
     case "DOCUMENT_SUMMARY":
       return isSummarySpeaking ? "hablando" : "bienvenida";
+    case "AWAITING_READY_CONFIRM":
+      if (isSummarySpeaking) return "hablando";
+      return isConfirmListening ? "escuchando" : "bienvenida";
+    case "PREPARING_DEFENSE":
+      return "bienvenida";
     default:
       return "bienvenida";
   }
@@ -68,16 +85,18 @@ function buildSnapshot(
   autoplayBlocked: boolean,
   lastNotice: string | null,
   isSummarySpeaking = false,
+  isConfirmListening = false,
 ): AuraV2MachineSnapshot {
   const isDocumentStage = DOCUMENT_STAGES.has(stage);
   return {
     stage,
-    visualState: deriveVisualStateForStage(stage, isSummarySpeaking),
+    visualState: deriveVisualStateForStage(stage, isSummarySpeaking, isConfirmListening),
     hasStartedExperience,
     canContinue: hasStartedExperience && !isDocumentStage,
     autoplayBlocked,
     isDocumentStage,
     isSummarySpeaking,
+    isConfirmListening,
     lastNotice,
   };
 }
@@ -117,15 +136,9 @@ function transitionWelcomeStage(
       }
       return current;
     case "WELCOME_PREPARING_SPEECH":
-      if (event.type === "SPEECH_STARTED") {
-        return buildSnapshot("WELCOME_SPEAKING", true, false, null);
-      }
-      if (event.type === "AUTOPLAY_BLOCKED") {
-        return buildSnapshot("WELCOME_AUTOPLAY_BLOCKED", true, true, null);
-      }
-      if (event.type === "SPEECH_FAILED") {
-        return buildSnapshot("WELCOME_READY", true, false, event.reason);
-      }
+      if (event.type === "SPEECH_STARTED") return buildSnapshot("WELCOME_SPEAKING", true, false, null);
+      if (event.type === "AUTOPLAY_BLOCKED") return buildSnapshot("WELCOME_AUTOPLAY_BLOCKED", true, true, null);
+      if (event.type === "SPEECH_FAILED") return buildSnapshot("WELCOME_READY", true, false, event.reason);
       if (event.type === "SPEECH_ENDED" || event.type === "SKIP_SPEECH") {
         return buildSnapshot("WELCOME_READY", true, false, null);
       }
@@ -134,20 +147,14 @@ function transitionWelcomeStage(
       if (event.type === "REQUEST_WELCOME_SPEECH" || event.type === "REPLAY_WELCOME") {
         return buildSnapshot("WELCOME_PREPARING_SPEECH", true, false, null);
       }
-      if (event.type === "SPEECH_STARTED") {
-        return buildSnapshot("WELCOME_SPEAKING", true, false, null);
-      }
-      if (event.type === "SKIP_SPEECH") {
-        return buildSnapshot("WELCOME_READY", true, false, null);
-      }
+      if (event.type === "SPEECH_STARTED") return buildSnapshot("WELCOME_SPEAKING", true, false, null);
+      if (event.type === "SKIP_SPEECH") return buildSnapshot("WELCOME_READY", true, false, null);
       return current;
     case "WELCOME_SPEAKING":
       if (event.type === "SPEECH_ENDED" || event.type === "SKIP_SPEECH") {
         return buildSnapshot("WELCOME_READY", true, false, null);
       }
-      if (event.type === "SPEECH_FAILED") {
-        return buildSnapshot("WELCOME_READY", true, false, event.reason);
-      }
+      if (event.type === "SPEECH_FAILED") return buildSnapshot("WELCOME_READY", true, false, event.reason);
       return current;
     case "WELCOME_READY":
       if (event.type === "REPLAY_WELCOME" || event.type === "REQUEST_WELCOME_SPEECH") {
@@ -165,20 +172,13 @@ function transitionDocumentStage(
 ): AuraV2MachineSnapshot {
   switch (event.type) {
     case "SELECT_DOCUMENT_VALID":
-      return current.stage === "ANALYZING_DOCUMENT"
-        ? current
-        : buildSnapshot("DOCUMENT_SELECTED", true, false, null);
+      return current.stage === "ANALYZING_DOCUMENT" ? current : buildSnapshot("DOCUMENT_SELECTED", true, false, null);
     case "SELECT_DOCUMENT_INVALID":
-      return current.stage === "ANALYZING_DOCUMENT"
-        ? current
-        : buildSnapshot("DOCUMENT_ERROR", true, false, event.reason);
+      return current.stage === "ANALYZING_DOCUMENT" ? current : buildSnapshot("DOCUMENT_ERROR", true, false, event.reason);
     case "CLEAR_DOCUMENT":
-      return current.stage === "ANALYZING_DOCUMENT"
-        ? current
-        : buildSnapshot("AWAITING_DOCUMENT", true, false, null);
+      return current.stage === "ANALYZING_DOCUMENT" ? current : buildSnapshot("AWAITING_DOCUMENT", true, false, null);
     case "START_ANALYSIS":
-      return current.stage === "DOCUMENT_SELECTED" ||
-        current.stage === "DOCUMENT_READY_FOR_ANALYSIS"
+      return current.stage === "DOCUMENT_SELECTED" || current.stage === "DOCUMENT_READY_FOR_ANALYSIS"
         ? buildSnapshot("ANALYZING_DOCUMENT", true, false, null)
         : current;
     case "CANCEL_ANALYSIS":
@@ -186,33 +186,39 @@ function transitionDocumentStage(
         ? buildSnapshot("DOCUMENT_SELECTED", true, false, "Análisis cancelado. Puedes reintentar o reemplazar el documento.")
         : current;
     case "ANALYSIS_SUCCEEDED":
-      return current.stage === "ANALYZING_DOCUMENT"
-        ? buildSnapshot("DOCUMENT_SUMMARY", true, false, null, false)
-        : current;
+      return current.stage === "ANALYZING_DOCUMENT" ? buildSnapshot("DOCUMENT_SUMMARY", true, false, null) : current;
     case "ANALYSIS_FAILED":
-      return current.stage === "ANALYZING_DOCUMENT"
-        ? buildSnapshot("DOCUMENT_ERROR", true, false, event.reason)
-        : current;
+      return current.stage === "ANALYZING_DOCUMENT" ? buildSnapshot("DOCUMENT_ERROR", true, false, event.reason) : current;
     case "SUMMARY_SPEECH_STARTED":
-      return current.stage === "DOCUMENT_SUMMARY"
-        ? buildSnapshot("DOCUMENT_SUMMARY", true, false, current.lastNotice, true)
-        : current;
+      return current.stage === "DOCUMENT_SUMMARY" ? buildSnapshot("DOCUMENT_SUMMARY", true, false, current.lastNotice, true) : current;
     case "SUMMARY_SPEECH_ENDED":
-      return current.stage === "DOCUMENT_SUMMARY"
-        ? buildSnapshot("DOCUMENT_SUMMARY", true, false, current.lastNotice, false)
+      return current.stage === "DOCUMENT_SUMMARY" ? buildSnapshot("DOCUMENT_SUMMARY", true, false, current.lastNotice, false) : current;
+    case "ENTER_READY_CONFIRM":
+      return current.stage === "DOCUMENT_SUMMARY" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, null) : current;
+    case "CONFIRM_SPEECH_STARTED":
+      return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, current.lastNotice, true, false) : current;
+    case "CONFIRM_SPEECH_ENDED":
+      return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, current.lastNotice, false, false) : current;
+    case "CONFIRM_LISTENING_STARTED":
+      return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, current.lastNotice, false, true) : current;
+    case "CONFIRM_LISTENING_STOPPED":
+      return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, current.lastNotice, false, false) : current;
+    case "CONFIRM_READY":
+      return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
+    case "REQUEST_MORE_TIME":
+      return current.stage === "AWAITING_READY_CONFIRM"
+        ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, "Sin problema, tómate un momento. Cuando estés listo, pulsa «Estoy listo».")
+        : current;
+    case "CONFIRM_AMBIGUOUS":
+      return current.stage === "AWAITING_READY_CONFIRM"
+        ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, "No logré confirmar tu respuesta. Puedes decir «Estoy listo» o usar los botones.")
         : current;
     case "DOCUMENT_PROMPT_STARTED":
-      return current.stage === "REQUESTING_DOCUMENT"
-        ? buildSnapshot("REQUESTING_DOCUMENT", true, false, null)
-        : current;
+      return current.stage === "REQUESTING_DOCUMENT" ? buildSnapshot("REQUESTING_DOCUMENT", true, false, null) : current;
     case "DOCUMENT_PROMPT_ENDED":
-      return current.stage === "REQUESTING_DOCUMENT"
-        ? buildSnapshot("AWAITING_DOCUMENT", true, false, null)
-        : current;
+      return current.stage === "REQUESTING_DOCUMENT" ? buildSnapshot("AWAITING_DOCUMENT", true, false, null) : current;
     case "DOCUMENT_PROMPT_FAILED":
-      return current.stage === "REQUESTING_DOCUMENT"
-        ? buildSnapshot("AWAITING_DOCUMENT", true, false, event.reason)
-        : current;
+      return current.stage === "REQUESTING_DOCUMENT" ? buildSnapshot("AWAITING_DOCUMENT", true, false, event.reason) : current;
     default:
       return current;
   }

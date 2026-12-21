@@ -88,6 +88,28 @@ async function runStateMachineTests() {
   s = sm.transitionAuraV2State(s, { type: "SUMMARY_SPEECH_ENDED" });
   assert.equal(s.visualState, "bienvenida");
 
+  // Phase 4.3: confirmation lifecycle
+  s = sm.transitionAuraV2State(s, { type: "ENTER_READY_CONFIRM" });
+  assert.equal(s.stage, "AWAITING_READY_CONFIRM");
+  assert.equal(s.visualState, "bienvenida");
+  s = sm.transitionAuraV2State(s, { type: "CONFIRM_SPEECH_STARTED" });
+  assert.equal(s.visualState, "hablando");
+  s = sm.transitionAuraV2State(s, { type: "CONFIRM_SPEECH_ENDED" });
+  assert.equal(s.visualState, "bienvenida");
+  s = sm.transitionAuraV2State(s, { type: "CONFIRM_LISTENING_STARTED" });
+  assert.equal(s.visualState, "escuchando");
+  assert.equal(s.isConfirmListening, true);
+  s = sm.transitionAuraV2State(s, { type: "REQUEST_MORE_TIME" });
+  assert.equal(s.stage, "AWAITING_READY_CONFIRM");
+  assert.equal(s.visualState, "bienvenida");
+  assert.ok(s.lastNotice && s.lastNotice.includes("Estoy listo"));
+  s = sm.transitionAuraV2State(s, { type: "CONFIRM_AMBIGUOUS" });
+  assert.equal(s.stage, "AWAITING_READY_CONFIRM");
+  assert.ok(s.lastNotice && s.lastNotice.includes("No logré confirmar"));
+  s = sm.transitionAuraV2State(s, { type: "CONFIRM_READY" });
+  assert.equal(s.stage, "PREPARING_DEFENSE");
+  assert.equal(s.visualState, "bienvenida");
+
   // Remove document -> AWAITING_DOCUMENT
   s = sm.transitionAuraV2State(s, { type: "CLEAR_DOCUMENT" });
   assert.equal(s.stage, "AWAITING_DOCUMENT");
@@ -224,6 +246,39 @@ async function runStateMachineTests() {
       .includes("Evaluador inteligente UTS"),
   );
   console.log("[PASS] auraV2SseParser + open-stream terminal + auraV2Scripts");
+
+  // Phase 4.3: deterministic confirmation intent classification & final-delta extraction
+  const confirmMod = await import(
+    bundleModule("src/domain/rules/auraV2Confirmation.ts", "confirmation.mjs")
+  );
+  assert.equal(confirmMod.classifyReadyConfirmation("Sí"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Estoy listo"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Estamos listas, adelante"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Claro que sí, comencemos"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("No estoy listo"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("No estamos listos todavía"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Todavía no"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Necesito un momento"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Espera un segundo"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("ehhh"), "ambiguous");
+  assert.equal(confirmMod.classifyReadyConfirmation("tal vez"), "ambiguous");
+  assert.equal(confirmMod.classifyReadyConfirmation(""), "ambiguous");
+  assert.equal(confirmMod.extractNewFinalUtterance("", "Hola"), "Hola");
+  assert.equal(confirmMod.extractNewFinalUtterance("Hola", "Hola"), "");
+  assert.equal(confirmMod.extractNewFinalUtterance("Hola", "Hola estoy listo"), "estoy listo");
+
+  // ASK_READY_CONFIRMATION singular / plural / generic fallback
+  const askSingular = scripts.getAuraV2FallbackText("ASK_READY_CONFIRMATION", {
+    student_names: "Ana Pérez",
+  });
+  const askPlural = scripts.getAuraV2FallbackText("ASK_READY_CONFIRMATION", {
+    student_names: "Ana Pérez y Luis Gómez",
+  });
+  const askGeneric = scripts.getAuraV2FallbackText("ASK_READY_CONFIRMATION", {});
+  assert.ok(askSingular.includes("Ana Pérez"));
+  assert.ok(askPlural.includes("Ana Pérez y Luis Gómez"));
+  assert.ok(askGeneric.length > 10 && !askGeneric.includes("{student_names}"));
+  console.log("[PASS] auraV2Confirmation + ASK_READY_CONFIRMATION fallbacks");
 }
 
 async function runVoiceControllerTests() {

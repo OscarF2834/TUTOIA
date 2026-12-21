@@ -41,6 +41,15 @@ export function buildCompletedSpeechRequest(doc: FdcDocumentResult | null): {
   return { scriptId: "ANALYSIS_COMPLETED_WITH_METADATA", params };
 }
 
+export function buildReadyConfirmationSpeechRequest(doc: FdcDocumentResult | null): {
+  scriptId: AuraV2ScriptId;
+  params: Record<string, string>;
+} {
+  const safeNames = doc ? formatAuthorsForV2Speech(doc.project.authors) : null;
+  const params: Record<string, string> = safeNames ? { student_names: safeNames } : {};
+  return { scriptId: "ASK_READY_CONFIRMATION", params };
+}
+
 export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
   const [progress, setProgress] = useState<AuraV2AnalysisProgress | null>(null);
   const [analysisResult, setAnalysisResult] = useState<FdcDocumentResult | null>(null);
