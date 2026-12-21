@@ -18,8 +18,8 @@ export const AURA_V2_STATIC_SCRIPTS: Readonly<Record<AuraV2StaticScriptId, strin
     "Soy AURA, tu evaluadora académica para la sustentación de tu trabajo de grado. " +
     "Cuando estés listo, presiona Continuar para comenzar.",
   REQUEST_FDC_125:
-    "Para continuar, por favor carga tu informe final en el formato institucional F-DC-125. " +
-    "Verificaré su estructura académica antes de preparar nuestra conversación.",
+    "¡Perfecto! Para comenzar, me gustaría conocer tu proyecto. " +
+    "Por favor, comparte conmigo tu documento F-DC-125.",
   ANALYSIS_STARTED:
     "Dame un momento mientras analizo tu proyecto y verifico la estructura del formato F-DC-125.",
   ANALYSIS_REVIEWING_OBJECTIVES:

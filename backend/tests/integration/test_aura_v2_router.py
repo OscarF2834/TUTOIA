@@ -70,7 +70,9 @@ def test_v2_speech_endpoint_uses_edge_tts_salome_neural_by_default(
         assert welcome_resp.headers["x-tutoia-v2-script-id"] == "WELCOME_INTRO"
         assert welcome_resp.content == b"ID3_EDGE_COLOMBIA_AUDIO"
         assert captured[0]["voice"] == "es-CO-SalomeNeural"
-        assert "Tuto í a" in captured[0]["text"]
+        assert captured[0]["rate"] == "+5%"
+        assert captured[0]["pitch"] == "+0Hz"
+        assert "Tutoía" in captured[0]["text"]
         assert "Aura" in captured[0]["text"]
 
         meta_resp = client.post(

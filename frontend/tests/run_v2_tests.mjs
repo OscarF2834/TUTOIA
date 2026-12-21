@@ -49,20 +49,54 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "WELCOME_SPEAKING");
   assert.equal(s.visualState, "hablando");
 
+  // Continue while speaking -> REQUESTING_DOCUMENT (hablando)
   s = sm.transitionAuraV2State(s, { type: "CONTINUE" });
-  assert.equal(s.stage, "AWAITING_DOCUMENT");
-  assert.equal(s.visualState, "bienvenida");
+  assert.equal(s.stage, "REQUESTING_DOCUMENT");
+  assert.equal(s.visualState, "hablando");
+  assert.equal(s.isDocumentStage, true);
   assert.equal(s.canContinue, false);
 
+  // Prompt finished -> AWAITING_DOCUMENT (bienvenida)
+  s = sm.transitionAuraV2State(s, { type: "DOCUMENT_PROMPT_ENDED" });
+  assert.equal(s.stage, "AWAITING_DOCUMENT");
+  assert.equal(s.visualState, "bienvenida");
+
+  // Invalid file -> DOCUMENT_ERROR
+  s = sm.transitionAuraV2State(s, { type: "SELECT_DOCUMENT_INVALID", reason: "Formato no admitido." });
+  assert.equal(s.stage, "DOCUMENT_ERROR");
+  assert.equal(s.lastNotice, "Formato no admitido.");
+
+  // Valid file -> DOCUMENT_SELECTED -> PREPARE_ANALYSIS -> DOCUMENT_READY_FOR_ANALYSIS
+  s = sm.transitionAuraV2State(s, { type: "SELECT_DOCUMENT_VALID" });
+  assert.equal(s.stage, "DOCUMENT_SELECTED");
+  s = sm.transitionAuraV2State(s, { type: "PREPARE_ANALYSIS" });
+  assert.equal(s.stage, "DOCUMENT_READY_FOR_ANALYSIS");
+  assert.ok(s.lastNotice.includes("fase 4.2"));
+
+  // Remove document -> AWAITING_DOCUMENT
+  s = sm.transitionAuraV2State(s, { type: "CLEAR_DOCUMENT" });
+  assert.equal(s.stage, "AWAITING_DOCUMENT");
+
+  // Back to welcome -> WELCOME_READY
   s = sm.transitionAuraV2State(s, { type: "BACK_TO_WELCOME" });
   assert.equal(s.stage, "WELCOME_READY");
+  assert.equal(s.isDocumentStage, false);
 
+  // Replay -> speaking -> speech failed -> ready with notice
   s = sm.transitionAuraV2State(s, { type: "REPLAY_WELCOME" });
   s = sm.transitionAuraV2State(s, { type: "SPEECH_FAILED", reason: "sin red" });
   assert.equal(s.stage, "WELCOME_READY");
   assert.equal(s.lastNotice, "sin red");
 
-  console.log("[PASS] auraV2StateMachine: 10/10 aserciones");
+  console.log("[PASS] auraV2StateMachine: bienvenida + fase 4.1 documento");
+
+  const rules = await import(bundleModule("src/domain/rules/fdcFileRules.ts", "fdc_rules.mjs"));
+  assert.equal(rules.validateFdcFile({ name: "informe.pdf", size: 1024 }), null);
+  assert.equal(rules.validateFdcFile({ name: "informe.docx", size: 2048 }), null);
+  assert.ok(rules.validateFdcFile({ name: "archivo.txt", size: 512 }));
+  assert.ok(rules.validateFdcFile({ name: "vacio.pdf", size: 0 }));
+  assert.ok(rules.validateFdcFile({ name: "gigante.pdf", size: rules.MAX_FDC_FILE_SIZE_BYTES + 1 }));
+  console.log("[PASS] fdcFileRules reutilizadas: PDF/DOCX válidos y rechazo de inválidos");
 }
 
 async function runVoiceControllerTests() {

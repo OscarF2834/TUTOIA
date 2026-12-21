@@ -33,7 +33,18 @@ export type AuraV2Stage =
   | "WELCOME_SPEAKING"
   | "WELCOME_AUTOPLAY_BLOCKED"
   | "WELCOME_READY"
-  | "AWAITING_DOCUMENT";
+  | "REQUESTING_DOCUMENT"
+  | "AWAITING_DOCUMENT"
+  | "DOCUMENT_SELECTED"
+  | "DOCUMENT_ERROR"
+  | "DOCUMENT_READY_FOR_ANALYSIS";
+
+export interface AuraV2SelectedDocument {
+  readonly file: File;
+  readonly name: string;
+  readonly sizeBytes: number;
+  readonly extension: string;
+}
 
 export type AuraV2TelemetrySource = "none" | "output" | "microphone";
 

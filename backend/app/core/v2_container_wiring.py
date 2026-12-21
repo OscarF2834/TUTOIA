@@ -9,6 +9,7 @@ from app.application.use_cases.synthesize_v2_speech import (
 from app.core.settings import Settings
 from app.domain.ports.aura_v2_ports import V2RateLimiterPort
 from app.domain.ports.defense_ai_ports import SpeechTtsPort
+from app.domain.services.v2_speech_normalizer import normalize_v2_speech_text
 from app.infrastructure.adapters.edge_tts_adapter import EdgeTtsAdapter, FallbackTtsAdapter
 from app.infrastructure.adapters.gemini_tts_adapter import GeminiTtsAdapter
 from app.infrastructure.adapters.v2_rate_limiter_adapter import (
@@ -18,6 +19,8 @@ from app.infrastructure.adapters.v2_rate_limiter_adapter import (
 from app.infrastructure.adapters.v2_tts_safety_adapters import TimedTtsAdapter
 
 V2_PRIMARY_COLOMBIAN_VOICE = "es-CO-SalomeNeural"
+V2_EDGE_TTS_RATE = "+5%"
+V2_EDGE_TTS_PITCH = "+0Hz"
 
 
 def build_v2_tts_adapter(
@@ -33,8 +36,8 @@ def build_v2_tts_adapter(
     primary_edge = TimedTtsAdapter(
         inner=EdgeTtsAdapter(
             voice=V2_PRIMARY_COLOMBIAN_VOICE,
-            rate=settings.EDGE_TTS_RATE,
-            pitch=settings.EDGE_TTS_PITCH,
+            rate=V2_EDGE_TTS_RATE,
+            pitch=V2_EDGE_TTS_PITCH,
             connect_timeout=connect_timeout,
             receive_timeout=receive_timeout,
             max_audio_bytes=MAX_SYNTHESIZED_AUDIO_BYTES,
@@ -113,5 +116,6 @@ def build_aura_v2_facade(
         speech_uc=SynthesizeV2SpeechUseCase(
             tts_port=tts_port,
             rate_limiter=rate_limiter,
+            text_normalizer=normalize_v2_speech_text,
         )
     )

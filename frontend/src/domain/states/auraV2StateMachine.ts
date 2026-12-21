@@ -9,6 +9,13 @@ export type AuraV2MachineEvent =
   | { readonly type: "SKIP_SPEECH" }
   | { readonly type: "REPLAY_WELCOME" }
   | { readonly type: "CONTINUE" }
+  | { readonly type: "DOCUMENT_PROMPT_STARTED" }
+  | { readonly type: "DOCUMENT_PROMPT_ENDED" }
+  | { readonly type: "DOCUMENT_PROMPT_FAILED"; readonly reason: string }
+  | { readonly type: "SELECT_DOCUMENT_VALID" }
+  | { readonly type: "SELECT_DOCUMENT_INVALID"; readonly reason: string }
+  | { readonly type: "CLEAR_DOCUMENT" }
+  | { readonly type: "PREPARE_ANALYSIS" }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export interface AuraV2MachineSnapshot {
@@ -17,32 +24,34 @@ export interface AuraV2MachineSnapshot {
   readonly hasStartedExperience: boolean;
   readonly canContinue: boolean;
   readonly autoplayBlocked: boolean;
+  readonly isDocumentStage: boolean;
   readonly lastNotice: string | null;
 }
+
+const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
+  "REQUESTING_DOCUMENT",
+  "AWAITING_DOCUMENT",
+  "DOCUMENT_SELECTED",
+  "DOCUMENT_ERROR",
+  "DOCUMENT_READY_FOR_ANALYSIS",
+]);
 
 export function deriveVisualStateForStage(stage: AuraV2Stage): AuraV2VisualState {
   switch (stage) {
     case "WELCOME_PREPARING_SPEECH":
       return "analizando";
     case "WELCOME_SPEAKING":
+    case "REQUESTING_DOCUMENT":
       return "hablando";
     case "WELCOME_IDLE":
     case "WELCOME_AUTOPLAY_BLOCKED":
     case "WELCOME_READY":
     case "AWAITING_DOCUMENT":
+    case "DOCUMENT_SELECTED":
+    case "DOCUMENT_ERROR":
+    case "DOCUMENT_READY_FOR_ANALYSIS":
       return "bienvenida";
   }
-}
-
-export function createInitialAuraV2Snapshot(): AuraV2MachineSnapshot {
-  return {
-    stage: "WELCOME_IDLE",
-    visualState: deriveVisualStateForStage("WELCOME_IDLE"),
-    hasStartedExperience: false,
-    canContinue: false,
-    autoplayBlocked: false,
-    lastNotice: null,
-  };
 }
 
 function buildSnapshot(
@@ -51,14 +60,20 @@ function buildSnapshot(
   autoplayBlocked: boolean,
   lastNotice: string | null,
 ): AuraV2MachineSnapshot {
+  const isDocumentStage = DOCUMENT_STAGES.has(stage);
   return {
     stage,
     visualState: deriveVisualStateForStage(stage),
     hasStartedExperience,
-    canContinue: hasStartedExperience && stage !== "AWAITING_DOCUMENT",
+    canContinue: hasStartedExperience && !isDocumentStage,
     autoplayBlocked,
+    isDocumentStage,
     lastNotice,
   };
+}
+
+export function createInitialAuraV2Snapshot(): AuraV2MachineSnapshot {
+  return buildSnapshot("WELCOME_IDLE", false, false, null);
 }
 
 export function transitionAuraV2State(
@@ -66,12 +81,25 @@ export function transitionAuraV2State(
   event: AuraV2MachineEvent,
 ): AuraV2MachineSnapshot {
   if (event.type === "CONTINUE") {
-    if (!current.hasStartedExperience && current.stage === "WELCOME_IDLE") {
-      return current;
-    }
-    return buildSnapshot("AWAITING_DOCUMENT", true, false, null);
+    if (!current.hasStartedExperience && current.stage === "WELCOME_IDLE") return current;
+    return buildSnapshot("REQUESTING_DOCUMENT", true, false, null);
   }
 
+  if (event.type === "BACK_TO_WELCOME" && DOCUMENT_STAGES.has(current.stage)) {
+    return buildSnapshot("WELCOME_READY", true, false, null);
+  }
+
+  if (DOCUMENT_STAGES.has(current.stage)) {
+    return transitionDocumentStage(current, event);
+  }
+
+  return transitionWelcomeStage(current, event);
+}
+
+function transitionWelcomeStage(
+  current: AuraV2MachineSnapshot,
+  event: AuraV2MachineEvent,
+): AuraV2MachineSnapshot {
   switch (current.stage) {
     case "WELCOME_IDLE":
       if (event.type === "REQUEST_WELCOME_SPEECH") {
@@ -124,10 +152,45 @@ export function transitionAuraV2State(
       }
       return current;
 
-    case "AWAITING_DOCUMENT":
-      if (event.type === "BACK_TO_WELCOME") {
-        return buildSnapshot("WELCOME_READY", true, false, null);
-      }
+    default:
+      return current;
+  }
+}
+
+function transitionDocumentStage(
+  current: AuraV2MachineSnapshot,
+  event: AuraV2MachineEvent,
+): AuraV2MachineSnapshot {
+  switch (event.type) {
+    case "SELECT_DOCUMENT_VALID":
+      return buildSnapshot("DOCUMENT_SELECTED", true, false, null);
+    case "SELECT_DOCUMENT_INVALID":
+      return buildSnapshot("DOCUMENT_ERROR", true, false, event.reason);
+    case "CLEAR_DOCUMENT":
+      return buildSnapshot("AWAITING_DOCUMENT", true, false, null);
+    case "PREPARE_ANALYSIS":
+      return current.stage === "DOCUMENT_SELECTED" ||
+        current.stage === "DOCUMENT_READY_FOR_ANALYSIS"
+        ? buildSnapshot(
+            "DOCUMENT_READY_FOR_ANALYSIS",
+            true,
+            false,
+            "Documento validado en cliente y preparado para envío al pipeline F-DC-125. El análisis real con Gemini y progreso SSE se habilitará en la fase 4.2.",
+          )
+        : current;
+    case "DOCUMENT_PROMPT_STARTED":
+      return current.stage === "REQUESTING_DOCUMENT"
+        ? buildSnapshot("REQUESTING_DOCUMENT", true, false, null)
+        : current;
+    case "DOCUMENT_PROMPT_ENDED":
+      return current.stage === "REQUESTING_DOCUMENT"
+        ? buildSnapshot("AWAITING_DOCUMENT", true, false, null)
+        : current;
+    case "DOCUMENT_PROMPT_FAILED":
+      return current.stage === "REQUESTING_DOCUMENT"
+        ? buildSnapshot("AWAITING_DOCUMENT", true, false, event.reason)
+        : current;
+    default:
       return current;
   }
 }

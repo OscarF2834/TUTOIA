@@ -8,7 +8,13 @@ from app.application.dto.aura_v2_dtos import SynthesizeV2SpeechCommand
 from app.application.use_cases.synthesize_v2_speech import SynthesizeV2SpeechUseCase
 from app.core.container import Container
 from app.core.settings import Settings
-from app.core.v2_container_wiring import V2_PRIMARY_COLOMBIAN_VOICE, build_v2_tts_adapter
+from app.core.v2_container_wiring import (
+    V2_EDGE_TTS_PITCH,
+    V2_EDGE_TTS_RATE,
+    V2_PRIMARY_COLOMBIAN_VOICE,
+    build_v2_tts_adapter,
+)
+from app.domain.services.v2_speech_normalizer import normalize_v2_speech_text
 from app.domain.exceptions.aura_v2_exceptions import (
     InvalidV2ScriptParamsError,
     UnsupportedV2ScriptError,
@@ -115,13 +121,19 @@ def test_script_policy_rejects_unauthorized_ids_and_malicious_params_without_lea
 def test_synthesize_v2_use_case_normalizes_acronyms_and_guards_output_size() -> None:
     tts = _RecordingTts()
     limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60.0)
-    uc = SynthesizeV2SpeechUseCase(tts_port=tts, rate_limiter=limiter)
+    uc = SynthesizeV2SpeechUseCase(
+        tts_port=tts,
+        rate_limiter=limiter,
+        text_normalizer=normalize_v2_speech_text,
+    )
 
     res = uc.execute(SynthesizeV2SpeechCommand(script_id="REQUEST_FDC_125", client_key="c1"))
     assert res.script_id == "REQUEST_FDC_125"
     assert res.audio_bytes == b"ID3_MP3_OK"
     assert len(tts.calls) == 1
-    assert "efe de ce ciento veinticinco" in tts.calls[0]
+    assert "efe de ce, ciento veinticinco" in tts.calls[0]
+    assert "Tutoía" in normalize_v2_speech_text("Bienvenido a TutoIA y AURA con F-DC-125.")
+    assert "Aura" in normalize_v2_speech_text("Bienvenido a TutoIA y AURA con F-DC-125.")
 
     oversized_uc = SynthesizeV2SpeechUseCase(
         tts_port=_RecordingTts(payload=b"X" * 128),
@@ -195,5 +207,7 @@ def test_v2_container_wiring_disables_gemini_tts_by_default_even_with_api_key(tm
         assert isinstance(v2_chain._primary, TimedTtsAdapter)
         assert isinstance(v2_chain._primary._inner, EdgeTtsAdapter)
         assert v2_chain._primary._inner._voice == V2_PRIMARY_COLOMBIAN_VOICE
+        assert v2_chain._primary._inner._rate == V2_EDGE_TTS_RATE == "+5%"
+        assert v2_chain._primary._inner._pitch == V2_EDGE_TTS_PITCH == "+0Hz"
     finally:
         cont.close()

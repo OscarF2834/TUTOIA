@@ -163,8 +163,8 @@ _SCRIPT_STRATEGIES: dict[V2ScriptId, V2ScriptStrategy] = {
         "Cuando estés listo, presiona Continuar para comenzar."
     ),
     V2ScriptId.REQUEST_FDC_125: StaticV2ScriptStrategy(
-        "Para continuar, por favor carga tu informe final en el formato institucional F-DC-125. "
-        "Verificaré su estructura académica antes de preparar nuestra conversación."
+        "¡Perfecto! Para comenzar, me gustaría conocer tu proyecto. "
+        "Por favor, comparte conmigo tu documento F-DC-125."
     ),
     V2ScriptId.ANALYSIS_STARTED: StaticV2ScriptStrategy(
         "Dame un momento mientras analizo tu proyecto y verifico la estructura del formato F-DC-125."
