@@ -60,15 +60,24 @@ export async function requestV2FdcUploadStream(
     throw new ApiHttpError(
       0,
       "NETWORK_ERROR",
-      "No fue posible conectar con el servidor de análisis SSE.",
+      "No fue posible conectar con el servicio de análisis.",
     );
   }
 
   if (!response.ok) {
     await throwPreStreamError(response);
   }
+
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("text/event-stream")) {
+    throw new ApiHttpError(
+      502,
+      "SSE_INVALID_CONTENT_TYPE",
+      "La respuesta recibida no corresponde a un flujo de análisis válido.",
+    );
+  }
   if (!response.body) {
-    throw new ApiHttpError(502, "SSE_EMPTY_BODY", "El servidor no devolvió un flujo de eventos.");
+    throw new ApiHttpError(502, "SSE_EMPTY_BODY", "No se recibió respuesta del análisis.");
   }
 
   const parser = createAuraV2SseParser(onEvent);
@@ -76,25 +85,24 @@ export async function requestV2FdcUploadStream(
   const reader = response.body.getReader();
 
   try {
-    while (true) {
+    while (!parser.hasReceivedTerminal()) {
       const { value, done } = await reader.read();
       if (done) break;
       parser.feed(decoder.decode(value, { stream: true }));
     }
-    parser.feed(decoder.decode());
-    parser.flush();
-
+    if (!parser.hasReceivedTerminal()) {
+      parser.feed(decoder.decode());
+      parser.flush();
+    }
     if (!parser.hasReceivedTerminal()) {
       throw new ApiHttpError(
         502,
         "SSE_INCOMPLETE_STREAM",
-        "La conexión de análisis se cerró antes de recibir el resultado final.",
+        "La conexión se cerró antes de recibir el resultado final.",
       );
     }
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
   } finally {
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }

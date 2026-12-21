@@ -13,6 +13,8 @@ import {
 import { ApiHttpError } from "@/infrastructure/api/httpClient";
 import { tutoiaApi } from "@/infrastructure/api/TutoiaApiFacade";
 
+export type MetadataLoadStatus = "idle" | "loading" | "ready" | "error";
+
 export interface UseAuraV2AnalysisCallbacks {
   readonly onStart: () => void;
   readonly onCancel: () => void;
@@ -26,72 +28,91 @@ export interface UseAuraV2AnalysisCallbacks {
   readonly onStopSpeech: () => void;
 }
 
+export function buildCompletedSpeechRequest(doc: FdcDocumentResult | null): {
+  scriptId: AuraV2ScriptId;
+  params: Record<string, string>;
+} {
+  if (!doc) return { scriptId: "ANALYSIS_COMPLETED_GENERIC", params: {} };
+  const safeTitle = sanitizeTitleForV2Speech(doc.project.title);
+  if (!safeTitle) return { scriptId: "ANALYSIS_COMPLETED_GENERIC", params: {} };
+  const params: Record<string, string> = { project_title: safeTitle };
+  const safeNames = formatAuthorsForV2Speech(doc.project.authors);
+  if (safeNames) params.student_names = safeNames;
+  return { scriptId: "ANALYSIS_COMPLETED_WITH_METADATA", params };
+}
+
 export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
   const [progress, setProgress] = useState<AuraV2AnalysisProgress | null>(null);
   const [analysisResult, setAnalysisResult] = useState<FdcDocumentResult | null>(null);
   const [completedDocId, setCompletedDocId] = useState<string | null>(null);
-  const [metadataRecovering, setMetadataRecovering] = useState(false);
+  const [metadataStatus, setMetadataStatus] = useState<MetadataLoadStatus>("idle");
 
-  const abortRef = useRef<AbortController | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const metadataAbortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef(0);
   const mountedRef = useRef(true);
   const startedSpokenForRunRef = useRef<number | null>(null);
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
 
+  const abortAllRequests = useCallback(() => {
+    runIdRef.current += 1;
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+    if (metadataAbortRef.current) {
+      metadataAbortRef.current.abort();
+      metadataAbortRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      runIdRef.current += 1;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      abortAllRequests();
     };
-  }, []);
+  }, [abortAllRequests]);
 
-  const announceCompletedWithMetadata = useCallback((doc: FdcDocumentResult) => {
-    const safeTitle = sanitizeTitleForV2Speech(doc.project.title);
-    if (!safeTitle) {
+  const fetchAndSetMetadata = useCallback(async (documentId: string, expectedRunId: number) => {
+    metadataAbortRef.current?.abort();
+    const controller = new AbortController();
+    metadataAbortRef.current = controller;
+    setMetadataStatus("loading");
+    try {
+      const doc = await tutoiaApi.getFdcById(documentId, controller.signal);
+      if (metadataAbortRef.current === controller) metadataAbortRef.current = null;
+      if (!mountedRef.current || expectedRunId !== runIdRef.current) return;
+      setAnalysisResult(doc);
+      setMetadataStatus("ready");
+      const speech = buildCompletedSpeechRequest(doc);
+      callbacksRef.current.onPlayScript(speech.scriptId, speech.params, true);
+    } catch (err) {
+      if (metadataAbortRef.current === controller) metadataAbortRef.current = null;
+      if (!mountedRef.current || expectedRunId !== runIdRef.current) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setMetadataStatus("error");
       callbacksRef.current.onPlayScript("ANALYSIS_COMPLETED_GENERIC", {}, true);
-      return;
     }
-    const safeNames = formatAuthorsForV2Speech(doc.project.authors);
-    const params: Record<string, string> = { project_title: safeTitle };
-    if (safeNames) params.student_names = safeNames;
-    callbacksRef.current.onPlayScript("ANALYSIS_COMPLETED_WITH_METADATA", params, true);
   }, []);
-
-  const fetchAndSetMetadata = useCallback(
-    async (documentId: string, expectedRunId: number) => {
-      setMetadataRecovering(true);
-      try {
-        const doc = await tutoiaApi.getFdcById(documentId, abortRef.current?.signal);
-        if (!mountedRef.current || expectedRunId !== runIdRef.current) return;
-        setAnalysisResult(doc);
-        setMetadataRecovering(false);
-        announceCompletedWithMetadata(doc);
-      } catch (err) {
-        if (!mountedRef.current || expectedRunId !== runIdRef.current) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setMetadataRecovering(false);
-        callbacksRef.current.onPlayScript("ANALYSIS_COMPLETED_GENERIC", {}, true);
-      }
-    },
-    [announceCompletedWithMetadata],
-  );
 
   const startAnalysis = useCallback(
     async (file: File) => {
-      if (abortRef.current) return;
+      if (streamAbortRef.current) return;
+      metadataAbortRef.current?.abort();
+      metadataAbortRef.current = null;
+
       const runId = ++runIdRef.current;
       const controller = new AbortController();
-      abortRef.current = controller;
+      streamAbortRef.current = controller;
       setAnalysisResult(null);
       setCompletedDocId(null);
+      setMetadataStatus("idle");
       setProgress({
         analysisId: "",
         event: "document_received",
-        label: "Enviando documento F-DC-125...",
+        label: "Enviando tu documento...",
       });
       callbacksRef.current.onStopSpeech();
       callbacksRef.current.onStart();
@@ -111,7 +132,7 @@ export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
           callbacksRef.current.onPlayScript("ANALYSIS_STARTED", {}, false);
         } else if (evt.event === "analysis_error") {
           const detail = typeof evt.data.detail === "string" ? evt.data.detail : "";
-          terminalError = detail || "Ocurrió un error durante el análisis del F-DC-125.";
+          terminalError = detail || "Ocurrió un error durante la revisión del F-DC-125.";
         } else if (evt.event === "analysis_completed") {
           const docId = typeof evt.data.document_id === "string" ? evt.data.document_id : "";
           receivedDocId = docId || null;
@@ -120,8 +141,9 @@ export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
 
       try {
         await tutoiaApi.streamFdcAnalysis(file, handleEvent, controller.signal);
+        if (streamAbortRef.current === controller) streamAbortRef.current = null;
         if (!mountedRef.current || runId !== runIdRef.current) return;
-        abortRef.current = null;
+
         if (terminalError) {
           callbacksRef.current.onStopSpeech();
           callbacksRef.current.onFailed(terminalError);
@@ -133,10 +155,11 @@ export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
           setCompletedDocId(receivedDocId);
           await fetchAndSetMetadata(receivedDocId, runId);
         } else {
+          setMetadataStatus("error");
           callbacksRef.current.onPlayScript("ANALYSIS_COMPLETED_GENERIC", {}, true);
         }
       } catch (err) {
-        if (abortRef.current === controller) abortRef.current = null;
+        if (streamAbortRef.current === controller) streamAbortRef.current = null;
         if (!mountedRef.current || runId !== runIdRef.current) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         callbacksRef.current.onStopSpeech();
@@ -145,7 +168,7 @@ export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
             ? err.detail
             : err instanceof Error
               ? err.message
-              : "No fue posible completar el análisis documental.";
+              : "No fue posible completar la revisión del documento.";
         callbacksRef.current.onFailed(message);
       }
     },
@@ -153,39 +176,32 @@ export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
   );
 
   const cancelAnalysis = useCallback(() => {
-    runIdRef.current += 1;
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
-    }
+    abortAllRequests();
     setProgress(null);
+    setMetadataStatus("idle");
     callbacksRef.current.onStopSpeech();
     callbacksRef.current.onCancel();
-  }, []);
+  }, [abortAllRequests]);
 
   const retryMetadata = useCallback(() => {
-    if (!completedDocId || metadataRecovering) return;
+    if (!completedDocId || metadataStatus === "loading") return;
     const runId = ++runIdRef.current;
     void fetchAndSetMetadata(completedDocId, runId);
-  }, [completedDocId, fetchAndSetMetadata, metadataRecovering]);
+  }, [completedDocId, fetchAndSetMetadata, metadataStatus]);
 
   const resetAnalysis = useCallback(() => {
-    runIdRef.current += 1;
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
-    }
+    abortAllRequests();
     setProgress(null);
     setAnalysisResult(null);
     setCompletedDocId(null);
-    setMetadataRecovering(false);
-  }, []);
+    setMetadataStatus("idle");
+  }, [abortAllRequests]);
 
   return {
     progress,
     analysisResult,
     completedDocId,
-    metadataRecovering,
+    metadataStatus,
     startAnalysis,
     cancelAnalysis,
     retryMetadata,

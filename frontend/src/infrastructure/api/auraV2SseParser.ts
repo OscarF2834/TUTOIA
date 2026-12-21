@@ -11,11 +11,17 @@ const VALID_EVENTS: ReadonlySet<string> = new Set<AuraV2SseEventType>([
   "analysis_error",
 ]);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export interface AuraV2SseParser {
   feed(chunk: string): void;
   flush(): void;
   hasReceivedTerminal(): boolean;
   getReceivedCount(): number;
+}
+
+function isValidUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value.trim());
 }
 
 function parseRawEventBlock(block: string): AuraV2SseEvent | null {
@@ -37,7 +43,7 @@ function parseRawEventBlock(block: string): AuraV2SseEvent | null {
   const messageCode = typeof parsed.message_code === "string" ? parsed.message_code : "";
 
   if (!VALID_EVENTS.has(eventType) || !eventId || !analysisId || !Number.isFinite(seq)) {
-    throw new Error("Evento SSE recibido con formato inválido.");
+    throw new Error("Se recibió un evento de análisis con formato inválido.");
   }
 
   const rawData = parsed.data;
@@ -45,6 +51,12 @@ function parseRawEventBlock(block: string): AuraV2SseEvent | null {
     rawData && typeof rawData === "object" && !Array.isArray(rawData)
       ? (rawData as Record<string, unknown>)
       : {};
+
+  if (eventType === "analysis_completed") {
+    if (!isValidUuid(data.document_id) || !isValidUuid(data.project_id)) {
+      throw new Error("El resultado del análisis no contiene identificadores válidos.");
+    }
+  }
 
   return {
     analysisId,
@@ -59,6 +71,7 @@ function parseRawEventBlock(block: string): AuraV2SseEvent | null {
 
 export function createAuraV2SseParser(onEvent: (event: AuraV2SseEvent) => void): AuraV2SseParser {
   let buffer = "";
+  let expectedAnalysisId: string | null = null;
   let lastSeq = 0;
   let terminalReceived = false;
   let receivedCount = 0;
@@ -69,6 +82,13 @@ export function createAuraV2SseParser(onEvent: (event: AuraV2SseEvent) => void):
     if (!trimmed || terminalReceived) return;
     const evt = parseRawEventBlock(trimmed);
     if (!evt) return;
+
+    if (expectedAnalysisId === null) {
+      expectedAnalysisId = evt.analysisId;
+    } else if (evt.analysisId !== expectedAnalysisId) {
+      throw new Error("Se recibió un evento inconsistente de otro análisis.");
+    }
+
     if (seenIds.has(evt.eventId) || evt.seq <= lastSeq) return;
 
     seenIds.add(evt.eventId);
@@ -84,7 +104,7 @@ export function createAuraV2SseParser(onEvent: (event: AuraV2SseEvent) => void):
   const drainBuffer = () => {
     const boundaryRe = /\r?\n\r?\n/;
     let match = boundaryRe.exec(buffer);
-    while (match !== null) {
+    while (match !== null && !terminalReceived) {
       const block = buffer.slice(0, match.index);
       buffer = buffer.slice(match.index + match[0].length);
       processBlock(block);
@@ -94,12 +114,14 @@ export function createAuraV2SseParser(onEvent: (event: AuraV2SseEvent) => void):
 
   return {
     feed(chunk: string) {
+      if (terminalReceived) return;
       buffer += chunk;
       drainBuffer();
     },
     flush() {
+      if (terminalReceived) return;
       drainBuffer();
-      if (buffer.trim()) {
+      if (!terminalReceived && buffer.trim()) {
         processBlock(buffer);
         buffer = "";
       }

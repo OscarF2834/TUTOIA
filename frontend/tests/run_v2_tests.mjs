@@ -116,6 +116,8 @@ async function runStateMachineTests() {
   const sseMod = await import(
     bundleModule("src/infrastructure/api/auraV2SseParser.ts", "sse_parser.mjs")
   );
+  const validDocId = "11111111-1111-4111-8111-111111111111";
+  const validProjId = "22222222-2222-4222-8222-222222222222";
   const received = [];
   const parser = sseMod.createAuraV2SseParser((evt) => received.push(evt));
   const raw1 =
@@ -124,10 +126,9 @@ async function runStateMachineTests() {
   const outOfOrder =
     'data: {"analysis_id":"a1","event_id":"a1-0","event":"validation_started","seq":0,"timestamp":"t","message_code":"C","data":{}}\n\n';
   const doneEvt =
-    'data: {"analysis_id":"a1","event_id":"a1-2","event":"analysis_completed","seq":2,"timestamp":"t","message_code":"FDC_ANALYSIS_COMPLETED","data":{"document_id":"doc-1"}}\n\n';
+    `data: {"analysis_id":"a1","event_id":"a1-2","event":"analysis_completed","seq":2,"timestamp":"t","message_code":"FDC_ANALYSIS_COMPLETED","data":{"document_id":"${validDocId}","project_id":"${validProjId}"}}\n\n`;
   const afterDone =
     'data: {"analysis_id":"a1","event_id":"a1-3","event":"analysis_error","seq":3,"timestamp":"t","message_code":"ERR","data":{}}\n\n';
-  // Feed fragmented across arbitrary byte boundaries
   parser.feed(raw1.slice(0, 28));
   parser.feed(raw1.slice(28) + dup + outOfOrder + doneEvt.slice(0, 40));
   parser.feed(doneEvt.slice(40) + afterDone);
@@ -137,17 +138,83 @@ async function runStateMachineTests() {
   assert.equal(received[1].event, "analysis_completed");
   assert.equal(parser.hasReceivedTerminal(), true);
 
+  // Reject inconsistent analysis_id
+  const mismatchParser = sseMod.createAuraV2SseParser(() => {});
+  mismatchParser.feed(raw1);
+  assert.throws(() =>
+    mismatchParser.feed(
+      'data: {"analysis_id":"a2","event_id":"a2-2","event":"analysis_started","seq":2,"timestamp":"t","message_code":"S","data":{}}\n\n',
+    ),
+  );
+
+  // Reject analysis_completed without valid UUID document_id / project_id
+  const badDoneParser = sseMod.createAuraV2SseParser(() => {});
+  assert.throws(() =>
+    badDoneParser.feed(
+      'data: {"analysis_id":"a1","event_id":"a1-1","event":"analysis_completed","seq":1,"timestamp":"t","message_code":"DONE","data":{"document_id":"not-a-uuid"}}\n\n',
+    ),
+  );
+
   const partialParser = sseMod.createAuraV2SseParser(() => {});
   partialParser.feed(raw1);
   partialParser.flush();
   assert.equal(partialParser.hasReceivedTerminal(), false);
 
+  // Client test: terminal SSE processed immediately even while HTTP stream stays OPEN
+  const clientMod = await import(
+    bundleModule("src/infrastructure/api/auraV2ApiClient.ts", "api_client.mjs")
+  );
+  const encoder = new TextEncoder();
+  const originalFetch = globalThis.fetch;
+  let readerCancelled = false;
+  let readCalls = 0;
+
+  // Invalid Content-Type must be rejected
+  globalThis.fetch = async () =>
+    new Response("ok", { status: 200, headers: { "content-type": "application/json" } });
+  await assert.rejects(
+    () => clientMod.requestV2FdcUploadStream(new File(["%PDF"], "a.pdf"), () => {}),
+    (err) => err.code === "SSE_INVALID_CONTENT_TYPE",
+  );
+
+  // Open stream that emits analysis_completed and NEVER closes on server side
+  globalThis.fetch = async () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          readCalls += 1;
+          if (readCalls === 1) {
+            controller.enqueue(encoder.encode(raw1 + doneEvt));
+          }
+          // Intentionally never calls controller.close()!
+        },
+        cancel() {
+          readerCancelled = true;
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } },
+    );
+
+  const openEvents = [];
+  await clientMod.requestV2FdcUploadStream(
+    new File(["%PDF"], "a.pdf"),
+    (evt) => openEvents.push(evt.event),
+  );
+  assert.deepEqual(openEvents, ["document_received", "analysis_completed"]);
+  assert.equal(readerCancelled, true, "Debe cancelar y liberar el reader al recibir terminal");
+  globalThis.fetch = originalFetch;
+
   const scripts = await import(bundleModule("src/domain/rules/auraV2Scripts.ts", "scripts.mjs"));
   assert.equal(
-    scripts.formatAuthorsForV2Speech([{ fullName: "Ana Pérez", studentCode: null }, { fullName: "Luis Gómez", studentCode: null }]),
+    scripts.formatAuthorsForV2Speech([
+      { fullName: "Ana Pérez", studentCode: null },
+      { fullName: "Luis Gómez", studentCode: null },
+    ]),
     "Ana Pérez y Luis Gómez",
   );
+  assert.equal(scripts.sanitizeStudentNamesForV2Speech("Pedro 123"), null);
   assert.equal(scripts.sanitizeTitleForV2Speech("https://malo.co"), null);
+  assert.equal(scripts.sanitizeTitleForV2Speech("Proyecto <script>"), null);
   assert.ok(
     scripts
       .getAuraV2FallbackText("ANALYSIS_COMPLETED_WITH_METADATA", {
@@ -156,7 +223,7 @@ async function runStateMachineTests() {
       })
       .includes("Evaluador inteligente UTS"),
   );
-  console.log("[PASS] auraV2SseParser + auraV2Scripts: fragmentación, duplicados, orden, terminal y metadatos");
+  console.log("[PASS] auraV2SseParser + open-stream terminal + auraV2Scripts");
 }
 
 async function runVoiceControllerTests() {
@@ -286,16 +353,22 @@ async function runVoiceControllerTests() {
   };
   const c3 = new AuraV2VoiceController(failingApi);
   assert.equal(c3.probeBrowserVoices().hasLocalSpanishVoice, true);
-  const r3 = await c3.playScript("WELCOME_INTRO", {
-    onTelemetry() {},
-    onPlaybackStart(status) {
-      startedStatus = status;
+  const r3 = await c3.playScript(
+    "ANALYSIS_COMPLETED_WITH_METADATA",
+    {
+      onTelemetry() {},
+      onPlaybackStart(status) {
+        startedStatus = status;
+      },
     },
-  });
+    { project_title: "Sistema de tutorías UTS", student_names: "Ana Pérez" },
+  );
   assert.equal(r3, "browser");
   assert.equal(startedStatus.engine, "browser");
   assert.equal(startedStatus.isLocalBrowserVoice, true);
   assert.equal(spokenTexts.length, 1);
+  assert.ok(spokenTexts[0].includes("Sistema de tutorías UTS"));
+  assert.ok(spokenTexts[0].includes("Ana Pérez"));
 
   const c4 = new AuraV2VoiceController(fakeApi);
   const pending = c4.playScript("REQUEST_FDC_125", { onTelemetry() {}, onPlaybackStart() {} });

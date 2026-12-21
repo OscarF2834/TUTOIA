@@ -13,7 +13,10 @@ import {
 } from "@/domain/states/auraV2StateMachine";
 import { tutoiaApi } from "@/infrastructure/api/TutoiaApiFacade";
 import { AuraV2VoiceController } from "@/infrastructure/audio/AuraV2VoiceController";
-import { useAuraV2Analysis } from "@/presentation/hooks/useAuraV2Analysis";
+import {
+  buildCompletedSpeechRequest,
+  useAuraV2Analysis,
+} from "@/presentation/hooks/useAuraV2Analysis";
 
 function extractExtension(filename: string): string {
   const dotIdx = filename.lastIndexOf(".");
@@ -192,10 +195,11 @@ export function useAuraV2Experience() {
   }, []);
 
   const handleClearFile = useCallback(() => {
+    stopSpeech();
     analysis.resetAnalysis();
     setSelectedDocument(null);
     dispatch({ type: "CLEAR_DOCUMENT" });
-  }, [analysis]);
+  }, [analysis, stopSpeech]);
 
   const handleStartAnalysis = useCallback(() => {
     if (!selectedDocument) return;
@@ -222,12 +226,14 @@ export function useAuraV2Experience() {
     progress: analysis.progress,
     analysisResult: analysis.analysisResult,
     completedDocId: analysis.completedDocId,
-    metadataRecovering: analysis.metadataRecovering,
+    metadataStatus: analysis.metadataStatus,
     telemetryRef,
     handleToggleMute,
     handleReplay: () => {
+      if (snapshot.stage === "ANALYZING_DOCUMENT") return;
       if (snapshot.stage === "DOCUMENT_SUMMARY") {
-        void playContextScript("ANALYSIS_COMPLETED_GENERIC", {}, true);
+        const speech = buildCompletedSpeechRequest(analysis.analysisResult);
+        void playContextScript(speech.scriptId, speech.params, true);
       } else if (snapshot.isDocumentStage) {
         void playContextScript("REQUEST_FDC_125", {}, false);
       } else {

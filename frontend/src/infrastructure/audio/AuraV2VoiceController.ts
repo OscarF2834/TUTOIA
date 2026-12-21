@@ -100,7 +100,7 @@ export class AuraV2VoiceController {
       if (error instanceof DOMException && error.name === "AbortError") {
         return "cancelled";
       }
-      const fallbackText = getAuraV2FallbackText(scriptId);
+      const fallbackText = getAuraV2FallbackText(scriptId, params);
       const reasonText =
         error instanceof Error ? error.message : "Proveedor de voz neuronal no disponible";
       console.warn(

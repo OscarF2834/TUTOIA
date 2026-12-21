@@ -39,14 +39,14 @@ export const AURA_V2_STATIC_SCRIPTS: Readonly<Record<AuraV2StaticScriptId, strin
 };
 
 export const AURA_V2_SSE_LABELS: Readonly<Record<AuraV2SseEventType, string>> = {
-  document_received: "Documento recibido por el servidor",
-  validation_started: "Validando formato e integridad del archivo",
-  validation_completed: "Estructura F-DC-125 validada",
-  extraction_started: "Extrayendo texto legible del documento",
-  extraction_completed: "Texto documental extraído",
-  analysis_started: "Analizando el documento con el motor de IA",
-  analysis_completed: "Análisis documental completado",
-  analysis_error: "Se produjo un error durante el análisis",
+  document_received: "Documento recibido",
+  validation_started: "Verificando formato e integridad del documento",
+  validation_completed: "Estructura F-DC-125 verificada",
+  extraction_started: "Leyendo contenido del documento",
+  extraction_completed: "Lectura documental completada",
+  analysis_started: "Analizando tu proyecto",
+  analysis_completed: "Análisis completado",
+  analysis_error: "No fue posible completar el análisis",
 };
 
 export interface AuraV2VisualDescriptor {
@@ -69,7 +69,7 @@ export const AURA_V2_VISUAL_LABELS: Readonly<Record<AuraV2VisualState, AuraV2Vis
   },
   analizando: {
     label: "Analizando documento",
-    subtitle: "Procesando hitos reales del formato F-DC-125",
+    subtitle: "Revisando tu proyecto F-DC-125",
   },
   evaluando: {
     label: "Evaluando",
@@ -81,10 +81,22 @@ export const AURA_V2_VISUAL_LABELS: Readonly<Record<AuraV2VisualState, AuraV2Vis
   },
 };
 
+// Reglas espejo exactas de backend/app/domain/strategies/aura_v2_script_policy.py
+const FORBIDDEN_TOKEN_RE = /(https?:\/\/|www\.|[<>{}`\\]|[\x00-\x1f\x7f])/i;
+const VALID_TITLE_RE = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 ,.:;()/'\"-]*$/;
+const VALID_NAMES_RE = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ ,.'-]*$/;
+
 export function sanitizeTitleForV2Speech(rawTitle: string | null | undefined): string | null {
   const cleaned = (rawTitle ?? "").replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, "");
   if (cleaned.length < 4 || cleaned.length > 180) return null;
-  if (/(https?:\/\/|www\.|[<>{}`\\])/i.test(cleaned)) return null;
+  if (FORBIDDEN_TOKEN_RE.test(cleaned) || !VALID_TITLE_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+export function sanitizeStudentNamesForV2Speech(rawNames: string | null | undefined): string | null {
+  const cleaned = (rawNames ?? "").replace(/\s+/g, " ").replace(/^[ .,]+|[ .,]+$/g, "");
+  if (cleaned.length < 2 || cleaned.length > 120) return null;
+  if (FORBIDDEN_TOKEN_RE.test(cleaned) || !VALID_NAMES_RE.test(cleaned)) return null;
   return cleaned;
 }
 
@@ -92,17 +104,17 @@ export function formatAuthorsForV2Speech(
   authors: readonly ProjectAuthor[] | null | undefined,
 ): string | null {
   if (!authors || authors.length === 0) return null;
-  const cleanNames = authors
-    .map((a) => a.fullName.replace(/\s+/g, " ").replace(/[0-9<>{}`\\]/g, "").trim())
-    .filter((name) => name.length >= 2);
-  if (cleanNames.length === 0) return null;
+  const validNames = authors
+    .map((a) => sanitizeStudentNamesForV2Speech(a.fullName))
+    .filter((name): name is string => name !== null);
+  if (validNames.length === 0) return null;
   const joined =
-    cleanNames.length === 1
-      ? cleanNames[0]
-      : cleanNames.length === 2
-        ? `${cleanNames[0]} y ${cleanNames[1]}`
-        : `${cleanNames.slice(0, -1).join(", ")} y ${cleanNames[cleanNames.length - 1]}`;
-  return joined.length <= 120 ? joined : cleanNames[0].slice(0, 120);
+    validNames.length === 1
+      ? validNames[0]
+      : validNames.length === 2
+        ? `${validNames[0]} y ${validNames[1]}`
+        : `${validNames.slice(0, -1).join(", ")} y ${validNames[validNames.length - 1]}`;
+  return sanitizeStudentNamesForV2Speech(joined) ?? validNames[0];
 }
 
 export function getAuraV2FallbackText(
@@ -111,7 +123,7 @@ export function getAuraV2FallbackText(
 ): string {
   if (scriptId === "ANALYSIS_COMPLETED_WITH_METADATA") {
     const title = sanitizeTitleForV2Speech(params?.project_title);
-    const names = params?.student_names?.trim();
+    const names = sanitizeStudentNamesForV2Speech(params?.student_names);
     if (title && names) {
       return `He finalizado la revisión del proyecto titulado ${title}, presentado por ${names}.`;
     }
@@ -121,10 +133,17 @@ export function getAuraV2FallbackText(
     return AURA_V2_STATIC_SCRIPTS.ANALYSIS_COMPLETED_GENERIC;
   }
   if (scriptId === "ASK_READY_CONFIRMATION") {
-    return (
-      "Vamos a realizar una sustentación oral con tres preguntas principales " +
-      "sobre el informe F-DC-125. ¿Podemos iniciar la sustentación?"
-    );
+    const names = sanitizeStudentNamesForV2Speech(params?.student_names);
+    if (!names) {
+      return (
+        "Vamos a realizar una sustentación oral con tres preguntas principales " +
+        "sobre el informe F-DC-125. ¿Podemos iniciar la sustentación?"
+      );
+    }
+    const isPlural = names.includes(",") || / y | e /i.test(` ${names} `);
+    return isPlural
+      ? `${names}, vamos a realizar una sustentación oral con tres preguntas principales sobre su informe F-DC-125. ¿Están preparados para iniciar?`
+      : `${names}, vamos a realizar una sustentación oral con tres preguntas principales sobre tu informe F-DC-125. ¿Estás preparado para iniciar?`;
   }
   return AURA_V2_STATIC_SCRIPTS[scriptId];
 }

@@ -16,9 +16,9 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
   const isAnalyzing = experience.stage === "ANALYZING_DOCUMENT";
   const isSummary = experience.stage === "DOCUMENT_SUMMARY";
   const stageLabel = isSummary
-    ? "Etapa 3 · Resumen F-DC-125"
+    ? "Etapa 3 · Resumen del proyecto"
     : isAnalyzing
-      ? "Etapa 3 · Analizando F-DC-125"
+      ? "Etapa 3 · Revisando documento"
       : experience.isDocumentStage
         ? "Etapa 2 · Carga F-DC-125"
         : "Etapa 1 · Bienvenida";
@@ -37,14 +37,14 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             isPreparingVoice
               ? "Preparando voz"
               : isAnalyzing
-                ? experience.progress?.label ?? "Analizando documento"
+                ? experience.progress?.label ?? "Revisando documento"
                 : undefined
           }
           statusSubtitleOverride={
             isPreparingVoice
-              ? "Conectando síntesis neuronal · es-CO"
+              ? "Conectando con la voz de AURA"
               : isAnalyzing
-                ? "Progreso real transmitido por SSE"
+                ? "Espera un momento mientras analizo tu proyecto"
                 : undefined
           }
         />
@@ -54,8 +54,8 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             mode={isAnalyzing ? "analyzing" : "summary"}
             progress={experience.progress}
             result={experience.analysisResult}
-            metadataFallbackDocumentId={experience.completedDocId}
-            metadataRecovering={experience.metadataRecovering}
+            metadataStatus={experience.metadataStatus}
+            canRetryMetadata={Boolean(experience.completedDocId)}
             onCancelAnalysis={experience.handleCancelAnalysis}
             onRetryMetadata={experience.handleRetryMetadata}
             onNewDocument={experience.handleClearFile}
@@ -86,7 +86,7 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
           <AuraV2ControlDock
             isMuted={experience.isMuted}
             isSpeaking={isSpeakingNow}
-            isPreparing={isPreparingVoice}
+            isPreparing={isPreparingVoice || isAnalyzing}
             voiceStatus={experience.voiceStatus}
             onToggleMute={experience.handleToggleMute}
             onReplay={experience.handleReplay}
