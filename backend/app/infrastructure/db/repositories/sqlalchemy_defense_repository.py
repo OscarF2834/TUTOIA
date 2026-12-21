@@ -1,5 +1,6 @@
 """Repositorio SQLAlchemy 2.0 para sesiones y turnos de sustentación."""
 from dataclasses import asdict
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -70,6 +71,19 @@ class SqlAlchemyDefenseRepository:
         model = self._session.get(DefenseSessionModel, session_id)
         if model is not None:
             self._session.delete(model)
+
+    def delete_stale_preparing_session(self, session_id: UUID, stale_before: datetime) -> bool:
+        deleted = (
+            self._session.query(DefenseSessionModel)
+            .filter(
+                DefenseSessionModel.id == session_id,
+                DefenseSessionModel.experience_version == "v2",
+                DefenseSessionModel.state == DefenseStateStatus.PREPARING.value,
+                DefenseSessionModel.created_at <= stale_before,
+            )
+            .delete(synchronize_session=False)
+        )
+        return bool(deleted and deleted > 0)
 
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         model = self._session.get(DefenseSessionModel, session_id)

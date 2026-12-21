@@ -256,4 +256,5 @@ class Container:
             planner_port=self.v2_session_planner,
             event_bus=self.event_bus,
             default_max_follow_ups=self.settings.V2_MAX_FOLLOW_UPS_PER_QUESTION,
+            preparing_ttl_seconds=self.settings.V2_SESSION_PREPARING_TTL_SECONDS,
         )

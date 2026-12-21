@@ -46,7 +46,7 @@ class V2DefenseSessionResponseSchema(BaseModel):
     current_question_index: int
     total_questions: int
     max_follow_ups_per_question: int
-    active_question: V2ActiveQuestionHttpSchema
+    active_question: V2ActiveQuestionHttpSchema | None = None
     evaluation_criteria: list[V2EvaluationCriterionHttpSchema]
     custom_vocabulary: list[str]
     idempotent_reused: bool = False
@@ -72,7 +72,9 @@ class V2DefenseSessionResponseSchema(BaseModel):
                 question_text=view.active_question.question_text,
                 source_section=view.active_question.source_section,
                 is_follow_up=view.active_question.is_follow_up,
-            ),
+            )
+            if view.active_question is not None
+            else None,
             evaluation_criteria=[
                 V2EvaluationCriterionHttpSchema(
                     code=c.code,

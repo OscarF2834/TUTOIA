@@ -170,6 +170,7 @@ def build_aura_v2_session_facade(
     planner_port: V2SessionPlannerPort,
     event_bus: InMemoryEventBus,
     default_max_follow_ups: int,
+    preparing_ttl_seconds: float = 60.0,
 ) -> AuraV2SessionFacade:
     """Ensambla AuraV2SessionFacade acoplada a la sesión DB de la petición."""
     defense_repo = SqlAlchemyDefenseRepository(session)
@@ -184,6 +185,7 @@ def build_aura_v2_session_facade(
             uow=SqlAlchemyUnitOfWork(session),
             event_bus=event_bus,
             default_max_follow_ups=default_max_follow_ups,
+            preparing_ttl_seconds=preparing_ttl_seconds,
         ),
         get_uc=GetV2DefenseSessionUseCase(
             defense_repo=defense_repo,

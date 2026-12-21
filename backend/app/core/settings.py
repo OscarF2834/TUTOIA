@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     V2_GEMINI_TTS_MAX_FALLBACKS_PER_WINDOW: int = Field(default=5, ge=1, le=60)
     V2_ANALYSIS_STREAM_TIMEOUT_SECONDS: float = Field(default=90.0, ge=0.2, le=300.0)
     V2_MAX_FOLLOW_UPS_PER_QUESTION: int = Field(default=1, ge=0, le=3)
+    V2_SESSION_PREPARING_TTL_SECONDS: float = Field(default=60.0, ge=0.05, le=600.0)
 
     @field_validator("DATABASE_URL")
     @classmethod

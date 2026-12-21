@@ -1,4 +1,5 @@
 """Puerto de persistencia para sesiones y turnos de sustentación."""
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -16,6 +17,9 @@ class DefenseSessionRepositoryPort(Protocol):
 
     def delete_session(self, session_id: UUID) -> None:
         """Elimina una sesión (usado para liberar reservas fallidas en PREPARING)."""
+
+    def delete_stale_preparing_session(self, session_id: UUID, stale_before: datetime) -> bool:
+        """Elimina atómicamente una reserva V2 en PREPARING solo si expiró antes de stale_before."""
 
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         """Recupera una sesión por su identificador."""

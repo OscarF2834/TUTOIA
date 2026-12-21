@@ -50,7 +50,7 @@ class V2DefenseSessionView:
     current_question_index: int
     total_questions: int
     max_follow_ups_per_question: int
-    active_question: V2PublicActiveQuestion
+    active_question: V2PublicActiveQuestion | None
     evaluation_criteria: list[V2PublicCriterion]
     custom_vocabulary: list[str]
     idempotent_reused: bool
@@ -70,9 +70,16 @@ def build_v2_session_view(
     planning_model_used: str | None = None,
 ) -> V2DefenseSessionView:
     """Proyecta una DefenseSession V2 a su vista pública sin exponer preguntas futuras."""
-    current_q = session.current_question()
-    active_prompt = session.active_prompt_text(turns)
-    is_follow_up = session.is_current_prompt_follow_up(turns)
+    active_question: V2PublicActiveQuestion | None = None
+    if session.planned_questions and 0 <= session.current_question_index < len(session.planned_questions):
+        current_q = session.current_question()
+        active_question = V2PublicActiveQuestion(
+            index=current_q.index,
+            thematic_axis=current_q.thematic_axis,
+            question_text=session.active_prompt_text(turns),
+            source_section=current_q.source_section,
+            is_follow_up=session.is_current_prompt_follow_up(turns),
+        )
     resolved_fallback = session.ai_fallback_used if ai_fallback_used is None else ai_fallback_used
     resolved_model = session.planning_model_used if planning_model_used is None else planning_model_used
     return V2DefenseSessionView(
@@ -84,13 +91,7 @@ def build_v2_session_view(
         current_question_index=session.current_question_index,
         total_questions=len(session.planned_questions),
         max_follow_ups_per_question=session.max_follow_ups_per_question,
-        active_question=V2PublicActiveQuestion(
-            index=current_q.index,
-            thematic_axis=current_q.thematic_axis,
-            question_text=active_prompt,
-            source_section=current_q.source_section,
-            is_follow_up=is_follow_up,
-        ),
+        active_question=active_question,
         evaluation_criteria=[
             V2PublicCriterion(code=c.code, label=c.label, weight=c.weight)
             for c in rubric.criteria
