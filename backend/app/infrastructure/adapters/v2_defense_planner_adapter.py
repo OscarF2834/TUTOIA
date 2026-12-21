@@ -144,10 +144,9 @@ class GeminiV2DefensePlannerAdapter:
     ) -> DefensePreparationResult:
         started = time.perf_counter()
         student_name = payload.project.formatted_authors_greeting()
-        is_team = payload.project.is_team()
         system_instruction = (
             f"Eres AURA, profesora universitaria y jurado evaluadora de las UTS en diálogo oral directo con {student_name}. "
-            f"{payload.jury_strategy.build_question_generation_guidance(payload.fdc_type, student_name, is_team)} "
+            f"{self._policy.build_v2_jury_guidance(payload.jury_strategy, payload.project)} "
             f"{self._policy.build_v2_question_arc(payload.project)}"
         )
         prompt = GeminiDefenseDialogAdapter._build_plan_prompt(payload, student_name)
@@ -160,16 +159,15 @@ class GeminiV2DefensePlannerAdapter:
             lambda model: self._invoke_structured(model, system_instruction, prompt, schema),
         )
         parsed = self._validate_json(raw_text, used_model)
-        ordered = sorted(parsed.questions, key=lambda item: item.index)
         questions = [
             PlannedQuestion(
-                index=idx,
+                index=q.index,
                 thematic_axis=q.thematic_axis,
                 question_text=q.question_text.strip(),
                 evaluation_focus=q.evaluation_focus.strip(),
-                source_section=q.source_section.strip() or self._policy.default_source_section(idx),
+                source_section=q.source_section.strip() or self._policy.default_source_section(q.index),
             )
-            for idx, q in enumerate(ordered[:V2_MAIN_QUESTION_COUNT])
+            for q in parsed.questions
         ]
         vocab = [term.strip() for term in parsed.custom_vocabulary if term.strip()][:50]
         return DefensePreparationResult(

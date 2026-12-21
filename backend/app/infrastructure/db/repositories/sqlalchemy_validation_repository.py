@@ -62,6 +62,7 @@ class SqlAlchemyValidationRepository:
             self._session.query(DefenseSessionModel, FdcDocumentModel, ProjectModel)
             .join(FdcDocumentModel, DefenseSessionModel.fdc_document_id == FdcDocumentModel.id)
             .join(ProjectModel, FdcDocumentModel.project_id == ProjectModel.id)
+            .filter(DefenseSessionModel.experience_version == "v1")
         )
         if fdc_type is not None:
             query = query.filter(FdcDocumentModel.fdc_type == fdc_type.value)

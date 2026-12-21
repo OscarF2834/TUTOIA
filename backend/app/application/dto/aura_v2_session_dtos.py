@@ -66,13 +66,15 @@ def build_v2_session_view(
     rubric: RubricDefinition,
     *,
     idempotent_reused: bool = False,
-    ai_fallback_used: bool = False,
-    planning_model_used: str = "",
+    ai_fallback_used: bool | None = None,
+    planning_model_used: str | None = None,
 ) -> V2DefenseSessionView:
     """Proyecta una DefenseSession V2 a su vista pública sin exponer preguntas futuras."""
     current_q = session.current_question()
     active_prompt = session.active_prompt_text(turns)
     is_follow_up = session.is_current_prompt_follow_up(turns)
+    resolved_fallback = session.ai_fallback_used if ai_fallback_used is None else ai_fallback_used
+    resolved_model = session.planning_model_used if planning_model_used is None else planning_model_used
     return V2DefenseSessionView(
         session_id=session.id,
         document_id=session.fdc_document_id,
@@ -95,8 +97,8 @@ def build_v2_session_view(
         ],
         custom_vocabulary=list(session.custom_vocabulary),
         idempotent_reused=idempotent_reused,
-        ai_fallback_used=ai_fallback_used,
-        planning_model_used=planning_model_used,
+        ai_fallback_used=resolved_fallback,
+        planning_model_used=resolved_model,
         created_at=session.created_at,
         completed_at=session.completed_at,
     )

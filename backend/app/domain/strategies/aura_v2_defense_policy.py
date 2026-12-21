@@ -1,7 +1,9 @@
 """Política académica exclusiva de TutoIA V2: exactamente 3 preguntas principales sobre F-DC-125."""
 from dataclasses import dataclass
 
+from app.domain.entities.defense_enums import JuryProfile
 from app.domain.entities.project import Project
+from app.domain.strategies.jury_profile_strategy import JuryProfileStrategy
 
 V2_MAIN_QUESTION_COUNT = 3
 
@@ -58,6 +60,32 @@ class AuraV2DefensePolicy:
         if 0 <= index < len(V2_AXIS_SPECS):
             return V2_AXIS_SPECS[index].axis
         return V2_THEMATIC_AXES[-1]
+
+    def build_v2_jury_guidance(
+        self,
+        jury_strategy: JuryProfileStrategy,
+        project: Project,
+    ) -> str:
+        """Directrices exclusivas V2 por perfil de jurado sin referencias a 4 preguntas de V1."""
+        student_name = project.formatted_authors_greeting()
+        address = f"el equipo ({student_name})" if project.is_team() else student_name
+        oral_style = (
+            "Estilo oral V2: redacta 1 o 2 oraciones claras y naturales (máximo 40 palabras), "
+            "formula una sola pregunta concreta por eje, sin listas, viñetas ni Markdown."
+        )
+        if jury_strategy.profile == JuryProfile.TECNICO_RIGUROSO:
+            return (
+                f"Actúa como profesora y jurado técnica rigurosa pero respetuosa de las UTS conversando con {address} "
+                "sobre su informe final F-DC-125. Formula 3 preguntas principales profundas sobre riesgos técnicos, "
+                "supuestos de diseño y focos críticos detectados en vacios_detectados. "
+                f"{oral_style}"
+            )
+        return (
+            f"Actúa como profesora y jurado académica de las UTS dialogando con {address} sobre su informe final F-DC-125: "
+            "tono cercano, respetuoso, fluido y formativo (no adversarial). "
+            "Formula 3 preguntas principales abiertas, claras y directas sobre el contenido real del documento. "
+            f"{oral_style}"
+        )
 
     def build_v2_question_arc(self, project: Project) -> str:
         """Construye la instrucción de arco conversacional de 3 preguntas para F-DC-125."""

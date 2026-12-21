@@ -38,7 +38,7 @@ class ListDefenseHistoryUseCase:
 
     def list_session_evaluations(self, session_id: UUID) -> list[HumanJuryEvaluation]:
         session = self._defense_repo.get_session(session_id)
-        if session is None:
+        if session is None or session.experience_version != "v1":
             raise DefenseSessionNotFoundError(
                 message=f"No existe la sesión de sustentación '{session_id}'.",
                 context={"session_id": str(session_id)},

@@ -39,7 +39,7 @@ class RecordHumanEvaluationUseCase:
 
     def execute(self, cmd: RecordHumanEvaluationCommand) -> HumanJuryEvaluation:
         session = self._defense_repo.get_session(cmd.session_id)
-        if session is None:
+        if session is None or session.experience_version != "v1":
             raise DefenseSessionNotFoundError(
                 message=f"No existe la sesión de sustentación '{cmd.session_id}'.",
                 context={"session_id": str(cmd.session_id)},

@@ -1,6 +1,7 @@
 """Caso de uso: crear o recuperar idempotentemente una sesión de sustentación V2."""
 from datetime import datetime, timezone
-from uuid import uuid4
+import time
+from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
 
@@ -31,13 +32,18 @@ from app.domain.ports.repositories import (
     UnitOfWorkPort,
 )
 from app.domain.ports.rubric_provider_port import RubricProviderPort
-from app.domain.strategies.aura_v2_defense_policy import V2_MAIN_QUESTION_COUNT
+from app.domain.strategies.aura_v2_defense_policy import (
+    V2_MAIN_QUESTION_COUNT,
+    V2_THEMATIC_AXES,
+)
 
 V2_EXPERIENCE_VERSION = "v2"
+_RESERVATION_WAIT_SECONDS = 5.0
+_RESERVATION_POLL_INTERVAL_SECONDS = 0.02
 
 
 class CreateV2DefenseSessionUseCase:
-    """Crea una sesión V2 de 3 preguntas sobre un F-DC-125 ya analizado, con idempotencia."""
+    """Crea una sesión V2 de 3 preguntas con reserva atómica previa a la planificación."""
 
     def __init__(
         self,
@@ -62,23 +68,13 @@ class CreateV2DefenseSessionUseCase:
         self._default_max_follow_ups = default_max_follow_ups
 
     def execute(self, cmd: CreateV2DefenseSessionCommand) -> V2DefenseSessionView:
-        """Crea sesión V2 en AURA_SPEAKING o devuelve sesión existente idempotente."""
+        """Reserva atómicamente antes de planificar y entrega la sesión lista en AURA_SPEAKING."""
         clean_key = cmd.idempotency_key.strip() if cmd.idempotency_key else None
         rubric = self._rubric_provider.get_rubric()
 
-        if clean_key:
-            existing_by_key = self._defense_repo.get_session_by_idempotency_key(clean_key)
-            if existing_by_key is not None:
-                if (
-                    existing_by_key.experience_version != V2_EXPERIENCE_VERSION
-                    or existing_by_key.fdc_document_id != cmd.document_id
-                ):
-                    raise InvalidDefenseStateTransitionError(
-                        message="La clave de idempotencia ya fue utilizada para otro documento o versión.",
-                        context={"idempotency_key": clean_key},
-                    )
-                turns = self._defense_repo.list_turns(existing_by_key.id)
-                return build_v2_session_view(existing_by_key, turns, rubric, idempotent_reused=True)
+        existing_view = self._resolve_existing_if_ready(cmd.document_id, clean_key, rubric)
+        if existing_view is not None:
+            return existing_view
 
         document = self._document_repo.get(cmd.document_id)
         if document is None:
@@ -99,61 +95,60 @@ class CreateV2DefenseSessionUseCase:
                 context={"document_id": str(cmd.document_id)},
             )
 
-        existing_active = self._defense_repo.get_active_session_for_document(
-            document.id,
-            V2_EXPERIENCE_VERSION,
-        )
-        if existing_active is not None:
-            turns = self._defense_repo.list_turns(existing_active.id)
-            return build_v2_session_view(existing_active, turns, rubric, idempotent_reused=True)
-
         strategy = JuryStrategyFactory.create(cmd.jury_profile)
-        max_follow_ups = (
-            self._default_max_follow_ups
-            if cmd.max_follow_ups_per_question is None
-            else cmd.max_follow_ups_per_question
-        )
+        max_follow_ups = self._default_max_follow_ups if cmd.max_follow_ups_per_question is None else cmd.max_follow_ups_per_question
 
-        prep = self._planner_port.generate_v2_session_plan(
-            DefensePreparationInput(
-                project=project,
-                fdc_type=document.fdc_type,
-                analysis=analysis,
-                jury_strategy=strategy,
+        # Reserva atómica en BD ANTES de invocar al planificador IA (máximo 2 intentos si el ganador falló).
+        session: DefenseSession | None = None
+        for _attempt in range(2):
+            now = datetime.now(timezone.utc)
+            candidate = DefenseSession(
+                id=uuid4(),
+                fdc_document_id=document.id,
+                jury_profile=strategy.profile,
+                state=DefenseStateStatus.PREPARING,
+                current_question_index=0,
+                planned_questions=[],
+                custom_vocabulary=[],
+                created_at=now,
+                experience_version=V2_EXPERIENCE_VERSION,
+                max_follow_ups_per_question=max_follow_ups,
+                idempotency_key=clean_key,
             )
-        )
-        if len(prep.questions) != V2_MAIN_QUESTION_COUNT:
-            raise AiResponseValidationError(
-                message=f"El plan V2 debe contener exactamente {V2_MAIN_QUESTION_COUNT} preguntas principales.",
-                context={"received": len(prep.questions), "model": prep.model_used},
-            )
+            try:
+                self._defense_repo.add_session(candidate)
+                self._uow.commit()
+                session = candidate
+                break
+            except IntegrityError:
+                self._uow.rollback()
+                winner_view = self._wait_for_concurrent_winner(document.id, clean_key, rubric)
+                if winner_view is not None:
+                    return winner_view
 
-        now = datetime.now(timezone.utc)
-        session = DefenseSession(
-            id=uuid4(),
-            fdc_document_id=document.id,
-            jury_profile=strategy.profile,
-            state=DefenseStateStatus.PREPARING,
-            current_question_index=0,
-            planned_questions=[],
-            custom_vocabulary=[],
-            created_at=now,
-            experience_version=V2_EXPERIENCE_VERSION,
-            max_follow_ups_per_question=max_follow_ups,
-            idempotency_key=clean_key,
-        )
-        session.mark_questions_ready(prep.questions, prep.custom_vocabulary)
+        if session is None:
+            raise InvalidDefenseStateTransitionError(
+                message="Existe una inicialización concurrente de sesión V2 en curso; reintenta en unos instantes.",
+                context={"document_id": str(document.id)},
+            )
 
         try:
-            self._defense_repo.add_session(session)
+            prep = self._planner_port.generate_v2_session_plan(
+                DefensePreparationInput(
+                    project=project,
+                    fdc_type=document.fdc_type,
+                    analysis=analysis,
+                    jury_strategy=strategy,
+                )
+            )
+            self._assert_valid_v2_plan(prep.questions, prep.model_used)
+            session.mark_questions_ready(prep.questions, prep.custom_vocabulary)
+            session.ai_fallback_used = prep.model_used.startswith("heuristic")
+            session.planning_model_used = prep.model_used
+            self._defense_repo.update_session(session)
             self._uow.commit()
-        except IntegrityError:
-            self._uow.rollback()
-            if clean_key:
-                raced = self._defense_repo.get_session_by_idempotency_key(clean_key)
-                if raced is not None and raced.experience_version == V2_EXPERIENCE_VERSION:
-                    turns = self._defense_repo.list_turns(raced.id)
-                    return build_v2_session_view(raced, turns, rubric, idempotent_reused=True)
+        except Exception:
+            self._release_failed_reservation(session.id)
             raise
 
         self._event_bus.publish(
@@ -161,14 +156,92 @@ class CreateV2DefenseSessionUseCase:
                 session_id=session.id,
                 fdc_document_id=document.id,
                 jury_profile=strategy.profile.value,
-                occurred_at=now,
+                occurred_at=session.created_at,
             )
         )
-        return build_v2_session_view(
-            session,
-            [],
-            rubric,
-            idempotent_reused=False,
-            ai_fallback_used=prep.model_used.startswith("heuristic"),
-            planning_model_used=prep.model_used,
-        )
+        return build_v2_session_view(session, [], rubric, idempotent_reused=False)
+
+    def _resolve_existing_if_ready(
+        self,
+        document_id: UUID,
+        clean_key: str | None,
+        rubric,
+    ) -> V2DefenseSessionView | None:
+        if clean_key:
+            by_key = self._defense_repo.get_session_by_idempotency_key(clean_key)
+            if by_key is not None:
+                self._assert_key_matches_target(by_key, document_id, clean_key)
+                if by_key.state != DefenseStateStatus.PREPARING:
+                    turns = self._defense_repo.list_turns(by_key.id)
+                    return build_v2_session_view(by_key, turns, rubric, idempotent_reused=True)
+                return self._wait_for_concurrent_winner(document_id, clean_key, rubric)
+
+        active = self._defense_repo.get_active_session_for_document(document_id, V2_EXPERIENCE_VERSION)
+        if active is not None:
+            if active.state != DefenseStateStatus.PREPARING:
+                turns = self._defense_repo.list_turns(active.id)
+                return build_v2_session_view(active, turns, rubric, idempotent_reused=True)
+            return self._wait_for_concurrent_winner(document_id, clean_key, rubric)
+        return None
+
+    def _wait_for_concurrent_winner(
+        self,
+        document_id: UUID,
+        clean_key: str | None,
+        rubric,
+    ) -> V2DefenseSessionView | None:
+        deadline = time.monotonic() + _RESERVATION_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            self._uow.rollback()
+            found = (
+                self._defense_repo.get_session_by_idempotency_key(clean_key)
+                if clean_key
+                else None
+            )
+            if found is not None:
+                self._assert_key_matches_target(found, document_id, clean_key or "")
+            else:
+                found = self._defense_repo.get_active_session_for_document(
+                    document_id,
+                    V2_EXPERIENCE_VERSION,
+                )
+            if found is None:
+                return None
+            if found.state != DefenseStateStatus.PREPARING and found.planned_questions:
+                turns = self._defense_repo.list_turns(found.id)
+                return build_v2_session_view(found, turns, rubric, idempotent_reused=True)
+            time.sleep(_RESERVATION_POLL_INTERVAL_SECONDS)
+        return None
+
+    def _release_failed_reservation(self, session_id: UUID) -> None:
+        try:
+            self._uow.rollback()
+            self._defense_repo.delete_session(session_id)
+            self._uow.commit()
+        except Exception:
+            self._uow.rollback()
+
+    @staticmethod
+    def _assert_key_matches_target(
+        existing: DefenseSession,
+        document_id: UUID,
+        clean_key: str,
+    ) -> None:
+        if existing.experience_version != V2_EXPERIENCE_VERSION or existing.fdc_document_id != document_id:
+            raise InvalidDefenseStateTransitionError(
+                message="La clave de idempotencia ya fue utilizada para otro documento o versión.",
+                context={"idempotency_key": clean_key},
+            )
+
+    @staticmethod
+    def _assert_valid_v2_plan(questions: list, model_used: str) -> None:
+        if len(questions) != V2_MAIN_QUESTION_COUNT:
+            raise AiResponseValidationError(
+                message=f"El plan V2 debe contener exactamente {V2_MAIN_QUESTION_COUNT} preguntas principales.",
+                context={"received": len(questions), "model": model_used},
+            )
+        if [q.index for q in questions] != [0, 1, 2] or tuple(q.thematic_axis for q in questions) != V2_THEMATIC_AXES:
+            raise AiResponseValidationError(
+                message="El plan V2 no cumple los índices [0, 1, 2] ni los tres ejes temáticos únicos en orden.",
+                context={"model": model_used},
+            )

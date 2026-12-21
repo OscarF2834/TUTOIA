@@ -136,6 +136,8 @@ class DefenseSession:
     experience_version: str = "v1"
     max_follow_ups_per_question: int = 1
     idempotency_key: str | None = None
+    ai_fallback_used: bool = False
+    planning_model_used: str = ""
 
     def mark_questions_ready(self, questions: list[PlannedQuestion], vocabulary: list[str]) -> None:
         resolve_defense_state(self.state).on_questions_ready(self)

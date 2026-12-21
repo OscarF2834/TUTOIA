@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Uuid
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.db.base import Base, JsonVariant
@@ -12,6 +12,15 @@ class DefenseSessionModel(Base):
     """Representación relacional de una sesión de sustentación oral."""
 
     __tablename__ = "defense_sessions"
+    __table_args__ = (
+        Index(
+            "uq_defense_sessions_active_v2_doc",
+            "fdc_document_id",
+            unique=True,
+            sqlite_where=text("experience_version = 'v2' AND state != 'COMPLETED'"),
+            postgresql_where=text("experience_version = 'v2' AND state != 'COMPLETED'"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     fdc_document_id: Mapped[UUID] = mapped_column(
@@ -47,4 +56,16 @@ class DefenseSessionModel(Base):
         nullable=True,
         unique=True,
         index=True,
+    )
+    ai_fallback_used: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
+    planning_model_used: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        default="",
+        server_default="",
     )

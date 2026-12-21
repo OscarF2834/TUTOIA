@@ -45,6 +45,8 @@ class SqlAlchemyDefenseRepository:
             experience_version=defense_session.experience_version,
             max_follow_ups_per_question=defense_session.max_follow_ups_per_question,
             idempotency_key=defense_session.idempotency_key,
+            ai_fallback_used=defense_session.ai_fallback_used,
+            planning_model_used=defense_session.planning_model_used,
         )
         self._session.add(model)
 
@@ -61,6 +63,13 @@ class SqlAlchemyDefenseRepository:
             asdict(defense_session.final_summary) if defense_session.final_summary else None
         )
         model.completed_at = defense_session.completed_at
+        model.ai_fallback_used = defense_session.ai_fallback_used
+        model.planning_model_used = defense_session.planning_model_used
+
+    def delete_session(self, session_id: UUID) -> None:
+        model = self._session.get(DefenseSessionModel, session_id)
+        if model is not None:
+            self._session.delete(model)
 
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         model = self._session.get(DefenseSessionModel, session_id)
@@ -109,6 +118,8 @@ class SqlAlchemyDefenseRepository:
             experience_version=model.experience_version or "v1",
             max_follow_ups_per_question=model.max_follow_ups_per_question,
             idempotency_key=model.idempotency_key,
+            ai_fallback_used=bool(model.ai_fallback_used),
+            planning_model_used=model.planning_model_used or "",
         )
 
     def add_turn(self, turn: DefenseTurn) -> None:

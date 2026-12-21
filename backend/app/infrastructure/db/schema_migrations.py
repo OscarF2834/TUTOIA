@@ -1,9 +1,9 @@
-"""Migración incremental idempotente de columnas V2 sobre defense_sessions."""
+"""Migración incremental idempotente de columnas e índices V2 sobre defense_sessions."""
 from sqlalchemy import Engine, inspect, text
 
 
 def ensure_defense_session_v2_columns(engine: Engine) -> None:
-    """Agrega columnas de aislamiento e idempotencia V2 en bases preexistentes."""
+    """Agrega columnas e índices V2 en bases preexistentes cuando DB_AUTO_CREATE=True."""
     inspector = inspect(engine)
     if "defense_sessions" not in inspector.get_table_names():
         return
@@ -23,6 +23,14 @@ def ensure_defense_session_v2_columns(engine: Engine) -> None:
         statements.append(
             "ALTER TABLE defense_sessions ADD COLUMN idempotency_key VARCHAR(120)"
         )
+    if "ai_fallback_used" not in existing_columns:
+        statements.append(
+            "ALTER TABLE defense_sessions ADD COLUMN ai_fallback_used BOOLEAN NOT NULL DEFAULT 0"
+        )
+    if "planning_model_used" not in existing_columns:
+        statements.append(
+            "ALTER TABLE defense_sessions ADD COLUMN planning_model_used VARCHAR(80) NOT NULL DEFAULT ''"
+        )
 
     statements.append(
         "CREATE INDEX IF NOT EXISTS ix_defense_sessions_experience_version "
@@ -31,6 +39,11 @@ def ensure_defense_session_v2_columns(engine: Engine) -> None:
     statements.append(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_sessions_idempotency_key "
         "ON defense_sessions (idempotency_key)"
+    )
+    statements.append(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_sessions_active_v2_doc "
+        "ON defense_sessions (fdc_document_id) "
+        "WHERE experience_version = 'v2' AND state != 'COMPLETED'"
     )
 
     with engine.begin() as conn:

@@ -138,18 +138,11 @@ def test_v2_schema_requires_exactly_three_questions() -> None:
         )
 
 
-def test_gemini_v2_planner_executes_single_call_and_maps_three_questions() -> None:
+def test_gemini_v2_planner_executes_single_call_without_four_questions_prompt() -> None:
     calls: list[dict] = []
     fake_json = json.dumps(
         {
             "questions": [
-                {
-                    "index": 2,
-                    "thematic_axis": "RESULTADOS_Y_VALIDACION",
-                    "question_text": "¿Qué hallazgos principales obtuvieron en la validación funcional?",
-                    "evaluation_focus": "Resultados comprobables y conclusiones.",
-                    "source_section": "Resultados · F-DC-125",
-                },
                 {
                     "index": 0,
                     "thematic_axis": "PROBLEMA_Y_FUNDAMENTACION",
@@ -163,6 +156,13 @@ def test_gemini_v2_planner_executes_single_call_and_maps_three_questions() -> No
                     "question_text": "¿Cómo estructuraron las fases de desarrollo y las herramientas elegidas?",
                     "evaluation_focus": "Aplicación metodológica.",
                     "source_section": "Metodología · F-DC-125",
+                },
+                {
+                    "index": 2,
+                    "thematic_axis": "RESULTADOS_Y_VALIDACION",
+                    "question_text": "¿Qué hallazgos principales obtuvieron en la validación funcional?",
+                    "evaluation_focus": "Resultados comprobables y conclusiones.",
+                    "source_section": "Resultados · F-DC-125",
                 },
             ],
             "custom_vocabulary": ["FastAPI", "UTS", "Clean Architecture"],
@@ -185,11 +185,63 @@ def test_gemini_v2_planner_executes_single_call_and_maps_three_questions() -> No
 
     result = adapter.generate_v2_session_plan(_sample_preparation_input(team=True))
     assert len(calls) == 1
+    assert "4 preguntas" not in calls[0]["system_instruction"].lower()
     assert len(result.questions) == V2_MAIN_QUESTION_COUNT
     assert tuple(q.thematic_axis for q in result.questions) == V2_THEMATIC_AXES
     assert result.questions[0].source_section == "Problema y marco teórico · F-DC-125"
     assert result.questions[0].evaluation_focus == "Pertinencia y fundamentación teórica."
     assert "Clean Architecture" in result.custom_vocabulary
+
+
+def test_invalid_order_or_duplicate_axes_triggers_v2_fallback() -> None:
+    bad_json = json.dumps(
+        {
+            "questions": [
+                {
+                    "index": 2,
+                    "thematic_axis": "RESULTADOS_Y_VALIDACION",
+                    "question_text": "¿Qué hallazgos principales obtuvieron en la validación funcional?",
+                    "evaluation_focus": "Resultados comprobables y conclusiones.",
+                    "source_section": "Resultados · F-DC-125",
+                },
+                {
+                    "index": 0,
+                    "thematic_axis": "PROBLEMA_Y_FUNDAMENTACION",
+                    "question_text": "¿Qué necesidad real en las UTS motivó este proyecto y qué referentes usaron?",
+                    "evaluation_focus": "Pertinencia y fundamentación teórica.",
+                    "source_section": "Problema · F-DC-125",
+                },
+                {
+                    "index": 1,
+                    "thematic_axis": "PROBLEMA_Y_FUNDAMENTACION",
+                    "question_text": "¿Cómo estructuraron las fases de desarrollo y las herramientas elegidas?",
+                    "evaluation_focus": "Aplicación metodológica.",
+                    "source_section": "Metodología · F-DC-125",
+                },
+            ],
+            "custom_vocabulary": ["FastAPI"],
+        }
+    )
+
+    class _FakeInteractions:
+        def create(self, **_kwargs):
+            return SimpleNamespace(output_text=bad_json)
+
+    gemini = GeminiV2DefensePlannerAdapter(
+        api_key="fake-key",
+        model="gemini-3.5-flash-lite",
+        fallback_models=[],
+        max_retries=0,
+        client_factory=lambda: SimpleNamespace(interactions=_FakeInteractions()),
+    )
+    fallback = FallbackV2SessionPlannerAdapter(
+        primary=gemini,
+        secondary=HeuristicV2DefensePlannerAdapter(AuraV2DefensePolicy()),
+    )
+    res = fallback.generate_v2_session_plan(_sample_preparation_input(team=False))
+    assert res.model_used == HEURISTIC_V2_PLANNER_MODEL
+    assert [q.index for q in res.questions] == [0, 1, 2]
+    assert tuple(q.thematic_axis for q in res.questions) == V2_THEMATIC_AXES
 
 
 def test_heuristic_v2_planner_and_fallback_preserve_v1_four_questions() -> None:

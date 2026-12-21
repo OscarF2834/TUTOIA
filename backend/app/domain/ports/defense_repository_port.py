@@ -14,6 +14,9 @@ class DefenseSessionRepositoryPort(Protocol):
     def update_session(self, session: DefenseSession) -> None:
         """Actualiza el estado y avance de una sesión existente."""
 
+    def delete_session(self, session_id: UUID) -> None:
+        """Elimina una sesión (usado para liberar reservas fallidas en PREPARING)."""
+
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         """Recupera una sesión por su identificador."""
 
