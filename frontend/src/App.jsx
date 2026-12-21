@@ -3,6 +3,7 @@ import Landing from "./components/Landing";
 import Sala from "./components/Sala";
 import ZonaAvisos from "./components/ZonaAvisos";
 import { Button } from "@/presentation/components/ui";
+import AuraV2Page from "@/presentation/pages/AuraV2Page";
 import DefenseRoomPage from "@/presentation/pages/DefenseRoomPage";
 import FdcIngestionPage from "@/presentation/pages/FdcIngestionPage";
 import HistoryAndValidationPage from "@/presentation/pages/HistoryAndValidationPage";
@@ -34,6 +35,9 @@ export function vistaActual() {
       initialTab: params.get("tab") === "concordance" ? "concordance" : "history",
     };
   }
+  if (hash.startsWith("#/v2")) {
+    return { vista: "v2" };
+  }
   if (hash.startsWith("#/legacy")) {
     return { vista: "legacy" };
   }
@@ -54,6 +58,10 @@ export default function App() {
   }, []);
 
   const isLegacy = ruta.vista === "legacy" || ruta.vista === "sala";
+
+  if (ruta.vista === "v2") {
+    return <AuraV2Page onBackToV1={() => navegar("#/fdc")} />;
+  }
 
   return (
     <>
@@ -91,6 +99,13 @@ export default function App() {
               onClick={() => navegar("#/legacy")}
             >
               Prototipo Legacy
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navegar("#/v2")}
+            >
+              TutoIA V2 · AURA
             </Button>
           </div>
         </div>

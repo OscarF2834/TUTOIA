@@ -85,3 +85,19 @@ Dado que la ingesta y análisis estructurado con Google Gemini puede tardar entr
 - **Resumen previo a la sustentación (Módulo 1):** Al concluir el análisis del FDC, presentar en tarjetas limpias: metadatos extraídos (título, autores, modalidad), síntesis de problema/objetivos/metodología, semáforo de **hallazgos de coherencia** (*Alineado / Parcial / Desalineado*) y conteo de **focos de indagación detectados** que guiarán a AURA.
 - **Desglose de evaluación por turno y final:** Mostrar barras horizontales limpias con valor numérico `0.0–5.0` y peso porcentual para los 4 criterios institucionales (*Pertinencia 30 %*, *Coherencia 25 %*, *Fundamentación 25 %*, *Metodología 20 %*), acompañadas de listas separadas de **Fortalezas** y **Oportunidades de mejora**.
 - **Aviso ético obligatorio (*Human-in-the-Loop*):** Tanto el panel de resultados como el acta deben incluir un bloque informativo sobrio (`bg-slate-100 border border-slate-200 text-slate-600 text-xs`) indicando explícitamente que la evaluación generada por AURA es un **insumo técnico de apoyo** y que la calificación definitiva corresponde al jurado docente designado por las UTS.
+
+---
+
+## 5. Adenda de Alcance Visual — TutoIA V2 (`#/v2`)
+
+> **Vigencia:** Aprobada a partir de la Fase 3 de TutoIA V2 sobre la rama `feat/tutoia-v2`.
+
+1. **Delimitación estricta de alcance:** El sistema visual *Academic SaaS Institucional* (modo claro `slate-50/100`, tarjetas blancas `bg-white` y acento verde UTS `emerald-700`) descrito en las secciones 1 a 4 rige de forma obligatoria para **TutoIA V1** (`#/fdc`, `#/defense`, `#/history`) y los átomos base compartidos en `frontend/src/presentation/components/ui/`.
+2. **Autorización encapsulada para TutoIA V2:** La nueva experiencia conversacional independiente de **AURA V2** (ruta `#/v2`) queda autorizada para emplear una **identidad visual oscura futurista sobria**, inspirada en interfaces tipo JARVIS con identidad propia de TutoIA:
+   - Encapsulada exclusivamente bajo `frontend/src/presentation/components/features/v2/`, `frontend/src/presentation/pages/AuraV2Page.tsx` y `frontend/src/presentation/utils/auraV2SphereRenderer.ts`.
+   - Prohibido modificar estilos globales de V0 o V1 (`styles.css`, `tailwind.css` base o componentes de `components/ui/`) para introducir colores oscuros.
+   - Prioriza **Canvas 2D** y CSS/Tailwind optimizado (prohibido WebGL, Three.js o librerías pesadas de animación).
+   - Mantiene estética minimalista, elegante y académica (sin excesos recargados, infantiles o tipo videojuego).
+3. **Requisitos transversales preservados en V2:** Contraste legible WCAG AA en textos informativos, regiones `aria-live="polite"`, navegación por teclado, diseño responsive, respeto obligatorio a `prefers-reduced-motion` y reducción/pausa de animaciones cuando la pestaña no esté visible.
+4. **Identidad de los 6 estados visuales de la esfera AURA V2:** `bienvenida` (azul/cian suave), `hablando` (ondas y núcleo reactivos a frecuencias reales del audio), `escuchando` (reacción a la intensidad real del micrófono autorizado), `analizando` (movimiento orbital y efecto de procesamiento), `evaluando` (pulsación diferenciada de razonamiento académico) y `finalizado` (transición estable y satisfactoria).
+
