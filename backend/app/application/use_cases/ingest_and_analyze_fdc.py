@@ -29,6 +29,14 @@ from app.domain.ports.repositories import (
 from app.domain.strategies.fdc_analysis_strategy import FdcAnalysisStrategy
 
 
+def _check_cancelled(progress: AnalysisProgressPort | None) -> None:
+    if progress is not None and progress.is_cancelled():
+        raise FdcDomainError(
+            message="Análisis cancelado por el cliente o por tiempo de espera agotado.",
+            code="V2_ANALYSIS_CANCELLED",
+        )
+
+
 class IngestAndAnalyzeFdcUseCase:
     """Orquesta pipeline Chain of Responsibility, Strategy, Adapter y persistencia."""
 
@@ -68,20 +76,13 @@ class IngestAndAnalyzeFdcUseCase:
             )
             self._pipeline_builder(strategy).handle(ctx)
 
-            if progress is not None and progress.is_cancelled():
-                raise FdcDomainError(
-                    message="Análisis cancelado por desconexión del cliente.",
-                    code="V2_ANALYSIS_CANCELLED",
-                )
+            _check_cancelled(progress)
 
             storage_path = self._storage.save(ctx.content, ctx.extension)
+            _check_cancelled(progress)
             extraction, metrics = self._analyzer.analyze(ctx.remote_file, strategy)  # type: ignore[arg-type]
 
-            if progress is not None and progress.is_cancelled():
-                raise FdcDomainError(
-                    message="Análisis cancelado por desconexión del cliente.",
-                    code="V2_ANALYSIS_CANCELLED",
-                )
+            _check_cancelled(progress)
 
             now = datetime.now(timezone.utc)
             project = self._build_project(cmd, extraction, now)
@@ -91,6 +92,7 @@ class IngestAndAnalyzeFdcUseCase:
             self._project_repo.add(project)
             self._document_repo.add(document)
             self._analysis_repo.add(analysis)
+            _check_cancelled(progress)
             self._uow.commit()
 
             self._event_bus.publish(

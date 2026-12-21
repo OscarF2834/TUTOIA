@@ -190,7 +190,10 @@ async def stream_fdc_analysis_events(
                 )
                 if timeout_item is not None:
                     yield format_sse_frame(timeout_item)
-                break
+                    break
+                # Otro hilo ya registró el terminal. Su entrega puede seguir
+                # pendiente en el bucle. Leer la cola en orden hasta recibirlo.
+                remaining = _POLL_INTERVAL_SECONDS
 
             wait_slice = min(_POLL_INTERVAL_SECONDS, remaining)
             try:
@@ -201,6 +204,11 @@ async def stream_fdc_analysis_events(
             if item is None:
                 break
             yield format_sse_frame(item)
+            if item["event"] in (
+                AnalysisProgressStage.ANALYSIS_COMPLETED,
+                AnalysisProgressStage.ANALYSIS_ERROR,
+            ):
+                return
     except asyncio.CancelledError:
         cancel_event.set()
         raise
