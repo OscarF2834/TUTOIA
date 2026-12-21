@@ -66,12 +66,27 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "DOCUMENT_ERROR");
   assert.equal(s.lastNotice, "Formato no admitido.");
 
-  // Valid file -> DOCUMENT_SELECTED -> PREPARE_ANALYSIS -> DOCUMENT_READY_FOR_ANALYSIS
+  // Valid file -> DOCUMENT_SELECTED -> START_ANALYSIS -> CANCEL_ANALYSIS -> START_ANALYSIS -> ANALYSIS_SUCCEEDED
   s = sm.transitionAuraV2State(s, { type: "SELECT_DOCUMENT_VALID" });
   assert.equal(s.stage, "DOCUMENT_SELECTED");
-  s = sm.transitionAuraV2State(s, { type: "PREPARE_ANALYSIS" });
-  assert.equal(s.stage, "DOCUMENT_READY_FOR_ANALYSIS");
-  assert.ok(s.lastNotice.includes("fase 4.2"));
+  s = sm.transitionAuraV2State(s, { type: "START_ANALYSIS" });
+  assert.equal(s.stage, "ANALYZING_DOCUMENT");
+  assert.equal(s.visualState, "analizando");
+  s = sm.transitionAuraV2State(s, { type: "CANCEL_ANALYSIS" });
+  assert.equal(s.stage, "DOCUMENT_SELECTED");
+  s = sm.transitionAuraV2State(s, { type: "START_ANALYSIS" });
+  s = sm.transitionAuraV2State(s, { type: "ANALYSIS_FAILED", reason: "Timeout SSE" });
+  assert.equal(s.stage, "DOCUMENT_ERROR");
+  assert.equal(s.lastNotice, "Timeout SSE");
+  s = sm.transitionAuraV2State(s, { type: "SELECT_DOCUMENT_VALID" });
+  s = sm.transitionAuraV2State(s, { type: "START_ANALYSIS" });
+  s = sm.transitionAuraV2State(s, { type: "ANALYSIS_SUCCEEDED" });
+  assert.equal(s.stage, "DOCUMENT_SUMMARY");
+  assert.equal(s.visualState, "bienvenida");
+  s = sm.transitionAuraV2State(s, { type: "SUMMARY_SPEECH_STARTED" });
+  assert.equal(s.visualState, "hablando");
+  s = sm.transitionAuraV2State(s, { type: "SUMMARY_SPEECH_ENDED" });
+  assert.equal(s.visualState, "bienvenida");
 
   // Remove document -> AWAITING_DOCUMENT
   s = sm.transitionAuraV2State(s, { type: "CLEAR_DOCUMENT" });
@@ -88,7 +103,7 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "WELCOME_READY");
   assert.equal(s.lastNotice, "sin red");
 
-  console.log("[PASS] auraV2StateMachine: bienvenida + fase 4.1 documento");
+  console.log("[PASS] auraV2StateMachine: bienvenida + fase 4.1 + fase 4.2B SSE");
 
   const rules = await import(bundleModule("src/domain/rules/fdcFileRules.ts", "fdc_rules.mjs"));
   assert.equal(rules.validateFdcFile({ name: "informe.pdf", size: 1024 }), null);
@@ -97,6 +112,51 @@ async function runStateMachineTests() {
   assert.ok(rules.validateFdcFile({ name: "vacio.pdf", size: 0 }));
   assert.ok(rules.validateFdcFile({ name: "gigante.pdf", size: rules.MAX_FDC_FILE_SIZE_BYTES + 1 }));
   console.log("[PASS] fdcFileRules reutilizadas: PDF/DOCX válidos y rechazo de inválidos");
+
+  const sseMod = await import(
+    bundleModule("src/infrastructure/api/auraV2SseParser.ts", "sse_parser.mjs")
+  );
+  const received = [];
+  const parser = sseMod.createAuraV2SseParser((evt) => received.push(evt));
+  const raw1 =
+    'id: a1-1\r\nevent: document_received\r\ndata: {"analysis_id":"a1","event_id":"a1-1","event":"document_received","seq":1,"timestamp":"2026-12-21T00:00:00Z","message_code":"FDC_DOCUMENT_RECEIVED","data":{}}\r\n\r\n';
+  const dup = raw1;
+  const outOfOrder =
+    'data: {"analysis_id":"a1","event_id":"a1-0","event":"validation_started","seq":0,"timestamp":"t","message_code":"C","data":{}}\n\n';
+  const doneEvt =
+    'data: {"analysis_id":"a1","event_id":"a1-2","event":"analysis_completed","seq":2,"timestamp":"t","message_code":"FDC_ANALYSIS_COMPLETED","data":{"document_id":"doc-1"}}\n\n';
+  const afterDone =
+    'data: {"analysis_id":"a1","event_id":"a1-3","event":"analysis_error","seq":3,"timestamp":"t","message_code":"ERR","data":{}}\n\n';
+  // Feed fragmented across arbitrary byte boundaries
+  parser.feed(raw1.slice(0, 28));
+  parser.feed(raw1.slice(28) + dup + outOfOrder + doneEvt.slice(0, 40));
+  parser.feed(doneEvt.slice(40) + afterDone);
+  parser.flush();
+  assert.equal(received.length, 2);
+  assert.equal(received[0].event, "document_received");
+  assert.equal(received[1].event, "analysis_completed");
+  assert.equal(parser.hasReceivedTerminal(), true);
+
+  const partialParser = sseMod.createAuraV2SseParser(() => {});
+  partialParser.feed(raw1);
+  partialParser.flush();
+  assert.equal(partialParser.hasReceivedTerminal(), false);
+
+  const scripts = await import(bundleModule("src/domain/rules/auraV2Scripts.ts", "scripts.mjs"));
+  assert.equal(
+    scripts.formatAuthorsForV2Speech([{ fullName: "Ana Pérez", studentCode: null }, { fullName: "Luis Gómez", studentCode: null }]),
+    "Ana Pérez y Luis Gómez",
+  );
+  assert.equal(scripts.sanitizeTitleForV2Speech("https://malo.co"), null);
+  assert.ok(
+    scripts
+      .getAuraV2FallbackText("ANALYSIS_COMPLETED_WITH_METADATA", {
+        project_title: "Evaluador inteligente UTS",
+        student_names: "Ana Pérez",
+      })
+      .includes("Evaluador inteligente UTS"),
+  );
+  console.log("[PASS] auraV2SseParser + auraV2Scripts: fragmentación, duplicados, orden, terminal y metadatos");
 }
 
 async function runVoiceControllerTests() {

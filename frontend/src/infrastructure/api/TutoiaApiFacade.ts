@@ -1,4 +1,8 @@
-import type { AuraV2ScriptId, AuraV2SpeechPayload } from "@/domain/models/auraV2";
+import type {
+  AuraV2ScriptId,
+  AuraV2SseEvent,
+  AuraV2SpeechPayload,
+} from "@/domain/models/auraV2";
 import type {
   ActaExportFormat,
   CreateDefenseSessionRequest,
@@ -19,7 +23,10 @@ import type { IAuraV2ApiPort } from "@/domain/ports/auraV2ApiPort";
 import type { IDefenseApi } from "@/domain/ports/defenseApiPort";
 import type { IFdcApiPort } from "@/domain/ports/fdcApiPort";
 import type { IValidationApi } from "@/domain/ports/validationApiPort";
-import { requestV2SpeechSynthesis } from "@/infrastructure/api/auraV2ApiClient";
+import {
+  requestV2FdcUploadStream,
+  requestV2SpeechSynthesis,
+} from "@/infrastructure/api/auraV2ApiClient";
 import {
   httpRequest,
   requestBlobWithHeaders,
@@ -196,6 +203,14 @@ export class TutoiaApiFacade
     signal?: AbortSignal,
   ): Promise<AuraV2SpeechPayload> {
     return requestV2SpeechSynthesis(scriptId, params, signal);
+  }
+
+  streamFdcAnalysis(
+    file: File,
+    onEvent: (event: AuraV2SseEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return requestV2FdcUploadStream(file, onEvent, signal);
   }
 }
 

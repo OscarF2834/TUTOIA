@@ -15,7 +15,12 @@ export type AuraV2MachineEvent =
   | { readonly type: "SELECT_DOCUMENT_VALID" }
   | { readonly type: "SELECT_DOCUMENT_INVALID"; readonly reason: string }
   | { readonly type: "CLEAR_DOCUMENT" }
-  | { readonly type: "PREPARE_ANALYSIS" }
+  | { readonly type: "START_ANALYSIS" }
+  | { readonly type: "CANCEL_ANALYSIS" }
+  | { readonly type: "ANALYSIS_SUCCEEDED" }
+  | { readonly type: "ANALYSIS_FAILED"; readonly reason: string }
+  | { readonly type: "SUMMARY_SPEECH_STARTED" }
+  | { readonly type: "SUMMARY_SPEECH_ENDED" }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export interface AuraV2MachineSnapshot {
@@ -25,6 +30,7 @@ export interface AuraV2MachineSnapshot {
   readonly canContinue: boolean;
   readonly autoplayBlocked: boolean;
   readonly isDocumentStage: boolean;
+  readonly isSummarySpeaking: boolean;
   readonly lastNotice: string | null;
 }
 
@@ -34,22 +40,24 @@ const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
   "DOCUMENT_SELECTED",
   "DOCUMENT_ERROR",
   "DOCUMENT_READY_FOR_ANALYSIS",
+  "ANALYZING_DOCUMENT",
+  "DOCUMENT_SUMMARY",
 ]);
 
-export function deriveVisualStateForStage(stage: AuraV2Stage): AuraV2VisualState {
+export function deriveVisualStateForStage(
+  stage: AuraV2Stage,
+  isSummarySpeaking = false,
+): AuraV2VisualState {
   switch (stage) {
     case "WELCOME_PREPARING_SPEECH":
+    case "ANALYZING_DOCUMENT":
       return "analizando";
     case "WELCOME_SPEAKING":
     case "REQUESTING_DOCUMENT":
       return "hablando";
-    case "WELCOME_IDLE":
-    case "WELCOME_AUTOPLAY_BLOCKED":
-    case "WELCOME_READY":
-    case "AWAITING_DOCUMENT":
-    case "DOCUMENT_SELECTED":
-    case "DOCUMENT_ERROR":
-    case "DOCUMENT_READY_FOR_ANALYSIS":
+    case "DOCUMENT_SUMMARY":
+      return isSummarySpeaking ? "hablando" : "bienvenida";
+    default:
       return "bienvenida";
   }
 }
@@ -59,15 +67,17 @@ function buildSnapshot(
   hasStartedExperience: boolean,
   autoplayBlocked: boolean,
   lastNotice: string | null,
+  isSummarySpeaking = false,
 ): AuraV2MachineSnapshot {
   const isDocumentStage = DOCUMENT_STAGES.has(stage);
   return {
     stage,
-    visualState: deriveVisualStateForStage(stage),
+    visualState: deriveVisualStateForStage(stage, isSummarySpeaking),
     hasStartedExperience,
     canContinue: hasStartedExperience && !isDocumentStage,
     autoplayBlocked,
     isDocumentStage,
+    isSummarySpeaking,
     lastNotice,
   };
 }
@@ -84,15 +94,12 @@ export function transitionAuraV2State(
     if (!current.hasStartedExperience && current.stage === "WELCOME_IDLE") return current;
     return buildSnapshot("REQUESTING_DOCUMENT", true, false, null);
   }
-
   if (event.type === "BACK_TO_WELCOME" && DOCUMENT_STAGES.has(current.stage)) {
     return buildSnapshot("WELCOME_READY", true, false, null);
   }
-
   if (DOCUMENT_STAGES.has(current.stage)) {
     return transitionDocumentStage(current, event);
   }
-
   return transitionWelcomeStage(current, event);
 }
 
@@ -109,7 +116,6 @@ function transitionWelcomeStage(
         return buildSnapshot("WELCOME_AUTOPLAY_BLOCKED", true, true, null);
       }
       return current;
-
     case "WELCOME_PREPARING_SPEECH":
       if (event.type === "SPEECH_STARTED") {
         return buildSnapshot("WELCOME_SPEAKING", true, false, null);
@@ -124,7 +130,6 @@ function transitionWelcomeStage(
         return buildSnapshot("WELCOME_READY", true, false, null);
       }
       return current;
-
     case "WELCOME_AUTOPLAY_BLOCKED":
       if (event.type === "REQUEST_WELCOME_SPEECH" || event.type === "REPLAY_WELCOME") {
         return buildSnapshot("WELCOME_PREPARING_SPEECH", true, false, null);
@@ -136,7 +141,6 @@ function transitionWelcomeStage(
         return buildSnapshot("WELCOME_READY", true, false, null);
       }
       return current;
-
     case "WELCOME_SPEAKING":
       if (event.type === "SPEECH_ENDED" || event.type === "SKIP_SPEECH") {
         return buildSnapshot("WELCOME_READY", true, false, null);
@@ -145,13 +149,11 @@ function transitionWelcomeStage(
         return buildSnapshot("WELCOME_READY", true, false, event.reason);
       }
       return current;
-
     case "WELCOME_READY":
       if (event.type === "REPLAY_WELCOME" || event.type === "REQUEST_WELCOME_SPEECH") {
         return buildSnapshot("WELCOME_PREPARING_SPEECH", true, false, null);
       }
       return current;
-
     default:
       return current;
   }
@@ -163,20 +165,41 @@ function transitionDocumentStage(
 ): AuraV2MachineSnapshot {
   switch (event.type) {
     case "SELECT_DOCUMENT_VALID":
-      return buildSnapshot("DOCUMENT_SELECTED", true, false, null);
+      return current.stage === "ANALYZING_DOCUMENT"
+        ? current
+        : buildSnapshot("DOCUMENT_SELECTED", true, false, null);
     case "SELECT_DOCUMENT_INVALID":
-      return buildSnapshot("DOCUMENT_ERROR", true, false, event.reason);
+      return current.stage === "ANALYZING_DOCUMENT"
+        ? current
+        : buildSnapshot("DOCUMENT_ERROR", true, false, event.reason);
     case "CLEAR_DOCUMENT":
-      return buildSnapshot("AWAITING_DOCUMENT", true, false, null);
-    case "PREPARE_ANALYSIS":
+      return current.stage === "ANALYZING_DOCUMENT"
+        ? current
+        : buildSnapshot("AWAITING_DOCUMENT", true, false, null);
+    case "START_ANALYSIS":
       return current.stage === "DOCUMENT_SELECTED" ||
         current.stage === "DOCUMENT_READY_FOR_ANALYSIS"
-        ? buildSnapshot(
-            "DOCUMENT_READY_FOR_ANALYSIS",
-            true,
-            false,
-            "Documento validado en cliente y preparado para envío al pipeline F-DC-125. El análisis real con Gemini y progreso SSE se habilitará en la fase 4.2.",
-          )
+        ? buildSnapshot("ANALYZING_DOCUMENT", true, false, null)
+        : current;
+    case "CANCEL_ANALYSIS":
+      return current.stage === "ANALYZING_DOCUMENT"
+        ? buildSnapshot("DOCUMENT_SELECTED", true, false, "Análisis cancelado. Puedes reintentar o reemplazar el documento.")
+        : current;
+    case "ANALYSIS_SUCCEEDED":
+      return current.stage === "ANALYZING_DOCUMENT"
+        ? buildSnapshot("DOCUMENT_SUMMARY", true, false, null, false)
+        : current;
+    case "ANALYSIS_FAILED":
+      return current.stage === "ANALYZING_DOCUMENT"
+        ? buildSnapshot("DOCUMENT_ERROR", true, false, event.reason)
+        : current;
+    case "SUMMARY_SPEECH_STARTED":
+      return current.stage === "DOCUMENT_SUMMARY"
+        ? buildSnapshot("DOCUMENT_SUMMARY", true, false, current.lastNotice, true)
+        : current;
+    case "SUMMARY_SPEECH_ENDED":
+      return current.stage === "DOCUMENT_SUMMARY"
+        ? buildSnapshot("DOCUMENT_SUMMARY", true, false, current.lastNotice, false)
         : current;
     case "DOCUMENT_PROMPT_STARTED":
       return current.stage === "REQUESTING_DOCUMENT"

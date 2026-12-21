@@ -37,7 +37,35 @@ export type AuraV2Stage =
   | "AWAITING_DOCUMENT"
   | "DOCUMENT_SELECTED"
   | "DOCUMENT_ERROR"
-  | "DOCUMENT_READY_FOR_ANALYSIS";
+  | "DOCUMENT_READY_FOR_ANALYSIS"
+  | "ANALYZING_DOCUMENT"
+  | "DOCUMENT_SUMMARY";
+
+export type AuraV2SseEventType =
+  | "document_received"
+  | "validation_started"
+  | "validation_completed"
+  | "extraction_started"
+  | "extraction_completed"
+  | "analysis_started"
+  | "analysis_completed"
+  | "analysis_error";
+
+export interface AuraV2SseEvent {
+  readonly analysisId: string;
+  readonly eventId: string;
+  readonly event: AuraV2SseEventType;
+  readonly seq: number;
+  readonly timestamp: string;
+  readonly messageCode: string;
+  readonly data: Readonly<Record<string, unknown>>;
+}
+
+export interface AuraV2AnalysisProgress {
+  readonly analysisId: string;
+  readonly event: AuraV2SseEventType;
+  readonly label: string;
+}
 
 export interface AuraV2SelectedDocument {
   readonly file: File;

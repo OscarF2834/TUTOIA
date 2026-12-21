@@ -1,4 +1,9 @@
-import type { AuraV2ScriptId, AuraV2VisualState } from "@/domain/models/auraV2";
+import type {
+  AuraV2ScriptId,
+  AuraV2SseEventType,
+  AuraV2VisualState,
+} from "@/domain/models/auraV2";
+import type { ProjectAuthor } from "@/domain/models/fdc";
 
 /**
  * Textos espejo sincronizados con:
@@ -33,6 +38,17 @@ export const AURA_V2_STATIC_SCRIPTS: Readonly<Record<AuraV2StaticScriptId, strin
   INTERRUPT_ACKNOWLEDGED: "Adelante, te escucho.",
 };
 
+export const AURA_V2_SSE_LABELS: Readonly<Record<AuraV2SseEventType, string>> = {
+  document_received: "Documento recibido por el servidor",
+  validation_started: "Validando formato e integridad del archivo",
+  validation_completed: "Estructura F-DC-125 validada",
+  extraction_started: "Extrayendo texto legible del documento",
+  extraction_completed: "Texto documental extraído",
+  analysis_started: "Analizando el documento con el motor de IA",
+  analysis_completed: "Análisis documental completado",
+  analysis_error: "Se produjo un error durante el análisis",
+};
+
 export interface AuraV2VisualDescriptor {
   readonly label: string;
   readonly subtitle: string;
@@ -52,8 +68,8 @@ export const AURA_V2_VISUAL_LABELS: Readonly<Record<AuraV2VisualState, AuraV2Vis
     subtitle: "Reacción activa al audio del micrófono autorizado",
   },
   analizando: {
-    label: "Preparando",
-    subtitle: "Sincronizando síntesis vocal y flujo conversacional",
+    label: "Analizando documento",
+    subtitle: "Procesando hitos reales del formato F-DC-125",
   },
   evaluando: {
     label: "Evaluando",
@@ -65,8 +81,43 @@ export const AURA_V2_VISUAL_LABELS: Readonly<Record<AuraV2VisualState, AuraV2Vis
   },
 };
 
-export function getAuraV2FallbackText(scriptId: AuraV2ScriptId): string {
+export function sanitizeTitleForV2Speech(rawTitle: string | null | undefined): string | null {
+  const cleaned = (rawTitle ?? "").replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, "");
+  if (cleaned.length < 4 || cleaned.length > 180) return null;
+  if (/(https?:\/\/|www\.|[<>{}`\\])/i.test(cleaned)) return null;
+  return cleaned;
+}
+
+export function formatAuthorsForV2Speech(
+  authors: readonly ProjectAuthor[] | null | undefined,
+): string | null {
+  if (!authors || authors.length === 0) return null;
+  const cleanNames = authors
+    .map((a) => a.fullName.replace(/\s+/g, " ").replace(/[0-9<>{}`\\]/g, "").trim())
+    .filter((name) => name.length >= 2);
+  if (cleanNames.length === 0) return null;
+  const joined =
+    cleanNames.length === 1
+      ? cleanNames[0]
+      : cleanNames.length === 2
+        ? `${cleanNames[0]} y ${cleanNames[1]}`
+        : `${cleanNames.slice(0, -1).join(", ")} y ${cleanNames[cleanNames.length - 1]}`;
+  return joined.length <= 120 ? joined : cleanNames[0].slice(0, 120);
+}
+
+export function getAuraV2FallbackText(
+  scriptId: AuraV2ScriptId,
+  params?: Readonly<Record<string, string>>,
+): string {
   if (scriptId === "ANALYSIS_COMPLETED_WITH_METADATA") {
+    const title = sanitizeTitleForV2Speech(params?.project_title);
+    const names = params?.student_names?.trim();
+    if (title && names) {
+      return `He finalizado la revisión del proyecto titulado ${title}, presentado por ${names}.`;
+    }
+    if (title) {
+      return `He finalizado la revisión del proyecto titulado ${title}.`;
+    }
     return AURA_V2_STATIC_SCRIPTS.ANALYSIS_COMPLETED_GENERIC;
   }
   if (scriptId === "ASK_READY_CONFIRMATION") {

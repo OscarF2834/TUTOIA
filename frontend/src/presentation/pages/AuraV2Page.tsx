@@ -1,3 +1,4 @@
+import { AuraV2AnalysisSummary } from "@/presentation/components/features/v2/AuraV2AnalysisSummary";
 import { AuraV2ControlDock } from "@/presentation/components/features/v2/AuraV2ControlDock";
 import { AuraV2Shell } from "@/presentation/components/features/v2/AuraV2Shell";
 import { AuraV2Sphere } from "@/presentation/components/features/v2/AuraV2Sphere";
@@ -12,11 +13,19 @@ export interface AuraV2PageProps {
 export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
   const experience = useAuraV2Experience();
   const isPreparingVoice = experience.stage === "WELCOME_PREPARING_SPEECH";
-  const stageLabel = experience.isDocumentStage
-    ? "Etapa 2 · Carga F-DC-125"
-    : "Etapa 1 · Bienvenida";
+  const isAnalyzing = experience.stage === "ANALYZING_DOCUMENT";
+  const isSummary = experience.stage === "DOCUMENT_SUMMARY";
+  const stageLabel = isSummary
+    ? "Etapa 3 · Resumen F-DC-125"
+    : isAnalyzing
+      ? "Etapa 3 · Analizando F-DC-125"
+      : experience.isDocumentStage
+        ? "Etapa 2 · Carga F-DC-125"
+        : "Etapa 1 · Bienvenida";
   const isSpeakingNow =
-    experience.stage === "WELCOME_SPEAKING" || experience.isSpeakingDocumentPrompt;
+    experience.stage === "WELCOME_SPEAKING" ||
+    experience.isSpeakingDocumentPrompt ||
+    experience.isSummarySpeaking;
 
   return (
     <AuraV2Shell onBackToV1={onBackToV1} stageLabel={stageLabel}>
@@ -24,20 +33,42 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
         <AuraV2Sphere
           visualState={experience.visualState}
           telemetryRef={experience.telemetryRef}
-          statusLabelOverride={isPreparingVoice ? "Preparando voz" : undefined}
+          statusLabelOverride={
+            isPreparingVoice
+              ? "Preparando voz"
+              : isAnalyzing
+                ? experience.progress?.label ?? "Analizando documento"
+                : undefined
+          }
           statusSubtitleOverride={
-            isPreparingVoice ? "Conectando síntesis neuronal · es-CO" : undefined
+            isPreparingVoice
+              ? "Conectando síntesis neuronal · es-CO"
+              : isAnalyzing
+                ? "Progreso real transmitido por SSE"
+                : undefined
           }
         />
 
-        {experience.isDocumentStage ? (
+        {isAnalyzing || isSummary ? (
+          <AuraV2AnalysisSummary
+            mode={isAnalyzing ? "analyzing" : "summary"}
+            progress={experience.progress}
+            result={experience.analysisResult}
+            metadataFallbackDocumentId={experience.completedDocId}
+            metadataRecovering={experience.metadataRecovering}
+            onCancelAnalysis={experience.handleCancelAnalysis}
+            onRetryMetadata={experience.handleRetryMetadata}
+            onNewDocument={experience.handleClearFile}
+            onBackToWelcome={experience.handleBackToWelcome}
+          />
+        ) : experience.isDocumentStage ? (
           <AuraV2UploadStage
             stage={experience.stage}
             selectedDocument={experience.selectedDocument}
             lastNotice={experience.lastNotice}
             onFileChosen={experience.handleFileChosen}
             onClearFile={experience.handleClearFile}
-            onPrepareAnalysis={experience.handlePrepareAnalysis}
+            onPrepareAnalysis={experience.handleStartAnalysis}
             onBackToWelcome={experience.handleBackToWelcome}
           />
         ) : (
