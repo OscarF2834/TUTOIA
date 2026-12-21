@@ -2,6 +2,12 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.domain.exceptions.aura_v2_exceptions import (
+    InvalidV2ScriptParamsError,
+    UnsupportedV2ScriptError,
+    V2SpeechRateLimitExceededError,
+    V2SpeechTimeoutError,
+)
 from app.domain.exceptions.defense_exceptions import (
     AudioTooLargeError,
     DefenseSessionNotCompletedError,
@@ -53,6 +59,10 @@ _EXCEPTION_STATUS_MAP: dict[type[FdcDomainError], int] = {
     TranscriptTooShortError: 422,
     InvalidSpeechInputError: 422,
     InvalidHumanEvaluationError: 422,
+    UnsupportedV2ScriptError: 422,
+    InvalidV2ScriptParamsError: 422,
+    V2SpeechRateLimitExceededError: 429,
+    V2SpeechTimeoutError: 504,
 }
 
 
@@ -62,6 +72,14 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(FdcDomainError)
     async def handle_fdc_domain_error(_request: Request, exc: FdcDomainError) -> JSONResponse:
         status_code = _EXCEPTION_STATUS_MAP.get(type(exc), 400)
+        headers: dict[str, str] = {}
+        retry_after = exc.context.get("retry_after_seconds")
+        if status_code == 429 and retry_after is not None:
+            headers["Retry-After"] = str(retry_after)
+        client_fallback = exc.context.get("client_fallback")
+        if isinstance(client_fallback, str) and client_fallback:
+            headers["X-Tutoia-Speech-Fallback"] = client_fallback
+            headers["Access-Control-Expose-Headers"] = "X-Tutoia-Speech-Fallback"
         return JSONResponse(
             status_code=status_code,
             content={
@@ -69,4 +87,5 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "code": exc.code,
                 "context": exc.context,
             },
+            headers=headers or None,
         )

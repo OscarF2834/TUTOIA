@@ -1,0 +1,117 @@
+"""Ensamblaje de dependencias aislado para TutoIA V2 con política de costo adicional cero."""
+import math
+
+from app.application.facades.aura_v2_facade import AuraV2Facade
+from app.application.use_cases.synthesize_v2_speech import (
+    MAX_SYNTHESIZED_AUDIO_BYTES,
+    SynthesizeV2SpeechUseCase,
+)
+from app.core.settings import Settings
+from app.domain.ports.aura_v2_ports import V2RateLimiterPort
+from app.domain.ports.defense_ai_ports import SpeechTtsPort
+from app.infrastructure.adapters.edge_tts_adapter import EdgeTtsAdapter, FallbackTtsAdapter
+from app.infrastructure.adapters.gemini_tts_adapter import GeminiTtsAdapter
+from app.infrastructure.adapters.v2_rate_limiter_adapter import (
+    QuotaGuardedTtsAdapter,
+    SlidingWindowRateLimiter,
+)
+from app.infrastructure.adapters.v2_tts_safety_adapters import TimedTtsAdapter
+
+V2_PRIMARY_COLOMBIAN_VOICE = "es-CO-SalomeNeural"
+
+
+def build_v2_tts_adapter(
+    settings: Settings,
+    override_adapter: SpeechTtsPort | None = None,
+) -> SpeechTtsPort:
+    """Construye el TTS de V2: Edge TTS (es-CO-SalomeNeural) primario; Gemini deshabilitado por defecto."""
+    if override_adapter is not None:
+        return override_adapter
+
+    receive_timeout = max(1, math.ceil(settings.V2_TTS_TIMEOUT_SECONDS))
+    connect_timeout = max(1, min(settings.V2_EDGE_CONNECT_TIMEOUT_SECONDS, receive_timeout))
+    primary_edge = TimedTtsAdapter(
+        inner=EdgeTtsAdapter(
+            voice=V2_PRIMARY_COLOMBIAN_VOICE,
+            rate=settings.EDGE_TTS_RATE,
+            pitch=settings.EDGE_TTS_PITCH,
+            connect_timeout=connect_timeout,
+            receive_timeout=receive_timeout,
+            max_audio_bytes=MAX_SYNTHESIZED_AUDIO_BYTES,
+        ),
+        timeout_seconds=settings.V2_TTS_TIMEOUT_SECONDS,
+        max_concurrency=settings.V2_TTS_MAX_CONCURRENCY,
+    )
+
+    secondary_opt_in: SpeechTtsPort | None = None
+    if settings.V2_ENABLE_GEMINI_TTS_FALLBACK and settings.GEMINI_API_KEY.strip():
+        gemini_timeout = max(
+            1,
+            min(int(math.ceil(settings.V2_TTS_TIMEOUT_SECONDS)), settings.GEMINI_TTS_TIMEOUT_SECONDS),
+        )
+        timed_gemini = TimedTtsAdapter(
+            inner=GeminiTtsAdapter(
+                api_key=settings.GEMINI_API_KEY,
+                model=settings.GEMINI_TTS_MODEL,
+                fallback_models=settings.gemini_tts_fallback_models,
+                voice=settings.GEMINI_TTS_VOICE,
+                timeout_seconds=gemini_timeout,
+                max_retries=0,
+                base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
+            ),
+            timeout_seconds=float(gemini_timeout),
+            max_concurrency=settings.V2_TTS_MAX_CONCURRENCY,
+        )
+        opt_in_quota = SlidingWindowRateLimiter(
+            max_requests=settings.V2_GEMINI_TTS_MAX_FALLBACKS_PER_WINDOW,
+            window_seconds=float(settings.V2_SPEECH_RATE_LIMIT_WINDOW_SECONDS),
+            max_tracked_clients=1,
+        )
+        secondary_opt_in = QuotaGuardedTtsAdapter(inner=timed_gemini, quota_limiter=opt_in_quota)
+
+    return FallbackTtsAdapter(
+        primary=primary_edge,
+        secondary=secondary_opt_in,
+        primary_name="edge",
+        secondary_name="gemini",
+    )
+
+
+def close_v2_tts_resources(adapter: SpeechTtsPort | None) -> None:
+    """Libera determinísticamente ejecutores o recursos asociados a la cadena TTS V2."""
+    if adapter is None:
+        return
+    close_fn = getattr(adapter, "close", None)
+    if callable(close_fn):
+        close_fn()
+        return
+    if isinstance(adapter, FallbackTtsAdapter):
+        close_v2_tts_resources(adapter._primary)
+        close_v2_tts_resources(adapter._secondary)
+
+
+def build_v2_rate_limiter(
+    settings: Settings,
+    override_limiter: V2RateLimiterPort | None = None,
+) -> V2RateLimiterPort:
+    """Construye el limitador de tasa acotado en memoria para endpoints V2."""
+    if override_limiter is not None:
+        return override_limiter
+    return SlidingWindowRateLimiter(
+        max_requests=settings.V2_SPEECH_RATE_LIMIT_REQUESTS,
+        window_seconds=float(settings.V2_SPEECH_RATE_LIMIT_WINDOW_SECONDS),
+        max_tracked_clients=settings.V2_SPEECH_MAX_TRACKED_CLIENTS,
+    )
+
+
+def build_aura_v2_facade(
+    tts_port: SpeechTtsPort,
+    rate_limiter: V2RateLimiterPort,
+) -> AuraV2Facade:
+    """Ensambla AuraV2Facade con los casos de uso autorizados de Fase 2."""
+    return AuraV2Facade(
+        speech_uc=SynthesizeV2SpeechUseCase(
+            tts_port=tts_port,
+            rate_limiter=rate_limiter,
+        )
+    )

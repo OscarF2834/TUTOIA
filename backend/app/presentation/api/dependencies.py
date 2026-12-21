@@ -4,6 +4,7 @@ from collections.abc import Generator
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from app.application.facades.aura_v2_facade import AuraV2Facade
 from app.application.facades.fdc_ingestion_facade import FdcIngestionFacade
 from app.application.facades.sustentacion_facade import SustentacionFacade
 from app.application.facades.validation_history_facade import ValidationHistoryFacade
@@ -48,3 +49,10 @@ def get_validation_facade(
 ) -> ValidationHistoryFacade:
     """Provee ValidationHistoryFacade acoplada a la sesión de la petición."""
     return container.validation_facade(session)
+
+
+def get_aura_v2_facade(
+    container: Container = Depends(get_container),
+) -> AuraV2Facade:
+    """Provee AuraV2Facade aislada para endpoints conversacionales de V2."""
+    return container.aura_v2_facade()

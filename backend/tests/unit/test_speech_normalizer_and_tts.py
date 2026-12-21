@@ -234,8 +234,21 @@ def test_gemini_tts_budget_cuts_second_model_and_falls_back_to_edge() -> None:
     assert attempted_models == ["gemini-3.8-flash-lite-tts"]
 
 
-def test_container_builds_tts_chain_for_gemini_and_edge_modes(tmp_path: Path) -> None:
+def test_container_builds_tts_chain_for_gemini_and_edge_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for env_var in (
+        "GEMINI_TTS_VOICE",
+        "GEMINI_TTS_TIMEOUT_SECONDS",
+        "EDGE_TTS_VOICE",
+        "EDGE_TTS_RATE",
+        "EDGE_TTS_PITCH",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
+
     gemini_settings = Settings(
+        _env_file=None,
         DATABASE_URL="sqlite:///:memory:",
         GEMINI_API_KEY="fake-key",
         TTS_PROVIDER="gemini",
@@ -254,6 +267,7 @@ def test_container_builds_tts_chain_for_gemini_and_edge_modes(tmp_path: Path) ->
     assert gemini_chain._secondary._pitch == "-3Hz"
 
     edge_settings = Settings(
+        _env_file=None,
         DATABASE_URL="sqlite:///:memory:",
         GEMINI_API_KEY="fake-key",
         TTS_PROVIDER="edge",

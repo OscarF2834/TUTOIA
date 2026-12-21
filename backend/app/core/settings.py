@@ -65,6 +65,15 @@ class Settings(BaseSettings):
     DEFENSE_MAX_AUDIO_MB: int = 20
     DEFENSE_MIN_WORDS: int = 4
 
+    V2_TTS_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.1, le=30.0)
+    V2_EDGE_CONNECT_TIMEOUT_SECONDS: int = Field(default=5, ge=1, le=15)
+    V2_TTS_MAX_CONCURRENCY: int = Field(default=4, ge=1, le=16)
+    V2_SPEECH_RATE_LIMIT_REQUESTS: int = Field(default=20, ge=1, le=200)
+    V2_SPEECH_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=1, le=600)
+    V2_SPEECH_MAX_TRACKED_CLIENTS: int = Field(default=256, ge=1, le=2048)
+    V2_ENABLE_GEMINI_TTS_FALLBACK: bool = False
+    V2_GEMINI_TTS_MAX_FALLBACKS_PER_WINDOW: int = Field(default=5, ge=1, le=60)
+
     @field_validator("DATABASE_URL")
     @classmethod
     def _resolve_relative_sqlite_url(cls, value: str) -> str:
