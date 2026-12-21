@@ -20,7 +20,7 @@ const POSTPONEMENT_OR_NEGATION_PATTERNS: readonly RegExp[] = [
   /\bantes de (?:empezar|iniciar|comenzar)\b/,
   /\bcasi\b/,
   /\bdetente\b/,
-  /\bpara\b/,
+  /^para\b/,
 ];
 
 const CONDITIONAL_OR_DOUBT_PATTERNS: readonly RegExp[] = [
@@ -71,14 +71,14 @@ export function classifyReadyConfirmation(rawTranscript: string): ReadyConfirmat
     return "negative";
   }
 
+  // Solo frases afirmativas explícitas completas confirman el inicio (antes de condicionales ambiguos).
+  if (EXPLICIT_AFFIRMATIVE_RE.test(normalized)) {
+    return "affirmative";
+  }
+
   // Condicionales y dudas se tratan como ambiguas (nunca confirman).
   if (CONDITIONAL_OR_DOUBT_PATTERNS.some((pattern) => pattern.test(normalized))) {
     return "ambiguous";
-  }
-
-  // Solo frases afirmativas explícitas completas confirman el inicio.
-  if (EXPLICIT_AFFIRMATIVE_RE.test(normalized)) {
-    return "affirmative";
   }
 
   return "ambiguous";

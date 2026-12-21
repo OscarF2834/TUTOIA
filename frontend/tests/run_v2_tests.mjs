@@ -256,6 +256,15 @@ async function runStateMachineTests() {
   assert.equal(confirmMod.classifyReadyConfirmation("Estoy listo"), "affirmative");
   assert.equal(confirmMod.classifyReadyConfirmation("Estamos listas, adelante"), "affirmative");
   assert.equal(confirmMod.classifyReadyConfirmation("Claro que sí, comencemos"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Estoy listo para empezar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Estoy lista para iniciar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Estamos listos para comenzar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Estamos listas para empezar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Sí, podemos comenzar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Sí, podemos empezar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Sí, estoy listo para iniciar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Sí, estamos listos para comenzar"), "affirmative");
+  assert.equal(confirmMod.classifyReadyConfirmation("Para un momento"), "negative");
   assert.equal(confirmMod.classifyReadyConfirmation("No estoy listo"), "negative");
   assert.equal(confirmMod.classifyReadyConfirmation("No estamos listos todavía"), "negative");
   assert.equal(confirmMod.classifyReadyConfirmation("Todavía no"), "negative");
