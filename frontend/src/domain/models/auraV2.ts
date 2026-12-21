@@ -48,6 +48,7 @@ export type ReadyMicStatus =
   | "prompting"
   | "listening"
   | "denied"
+  | "no-speech"
   | "unsupported"
   | "paused"
   | "error";

@@ -44,7 +44,7 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             isPreparingVoice
               ? "Preparando voz"
               : isAnalyzing
-                ? experience.progress?.label ?? "Revisando documento"
+                ? "Analizando documento"
                 : undefined
           }
           statusSubtitleOverride={
@@ -64,7 +64,7 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             micStatus={experience.confirmMicStatus}
             micSupported={experience.confirmMicSupported}
             interimTranscript={experience.confirmInterimTranscript}
-            isSpeakingPrompt={experience.isSummarySpeaking}
+            isSpeakingPrompt={experience.isConfirmVoiceActive}
             lastNotice={experience.lastNotice}
             onConfirmReady={experience.handleConfirmReady}
             onNeedMoreTime={experience.handleNeedMoreTime}

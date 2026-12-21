@@ -24,10 +24,11 @@ const MIC_STATUS_LABEL: Readonly<Record<ReadyMicStatus, string>> = {
   idle: "Micrófono en espera",
   prompting: "Solicitando permiso de micrófono",
   listening: "Escuchando respuesta",
-  denied: "Permiso de micrófono no concedido",
+  denied: "Permiso de micrófono denegado. Usa los botones para continuar.",
+  "no-speech": "No se detectó voz (silencio). Reintenta o usa los botones.",
   unsupported: "Dictado por voz no disponible en este navegador",
   paused: "Micrófono en pausa",
-  error: "No se detectó voz; puedes usar los botones",
+  error: "Error de reconocimiento de voz. Puedes reintentar o usar los botones.",
 };
 
 export function AuraV2ReadyStage({

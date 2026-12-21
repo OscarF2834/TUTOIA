@@ -68,11 +68,17 @@ export function useAuraV2Confirmation(callbacks: UseAuraV2ConfirmationCallbacks)
           const intent = classifyReadyConfirmation(delta);
           callbacksRef.current.onIntent(intent, delta);
         },
-        onError: () => {
+        onError: (_message, errorCode) => {
           if (!mountedRef.current || activeRunRef.current !== runId) return;
           activeRunRef.current = null;
           setInterimTranscript("");
-          setMicStatus("error");
+          if (errorCode === "not-allowed" || errorCode === "service-not-allowed") {
+            setMicStatus("denied");
+          } else if (errorCode === "no-speech") {
+            setMicStatus("no-speech");
+          } else {
+            setMicStatus("error");
+          }
           callbacksRef.current.onListeningChange(false);
         },
         onEnd: () => {

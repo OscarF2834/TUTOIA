@@ -1,49 +1,48 @@
 export type ReadyConfirmationIntent = "affirmative" | "negative" | "ambiguous";
 
-const NEGATION_PATTERNS: readonly RegExp[] = [
-  /\bno estoy list[oa]\b/,
-  /\bno estamos list[oa]s\b/,
-  /\btodavia no\b/,
-  /\baun no\b/,
-  /\bno todavia\b/,
-  /\bno aun\b/,
-  /\bno puedo\b/,
-  /\bno podemos\b/,
-  /\bno quiero\b/,
-  /\bno gracias\b/,
-  /\bnecesito un momento\b/,
-  /\bdame un momento\b/,
-  /\bdame un segundo\b/,
-  /\bun momento\b/,
-  /\bun segundo\b/,
+const POSTPONEMENT_OR_NEGATION_PATTERNS: readonly RegExp[] = [
+  /\bno\b/,
+  /\btodavia\b/,
+  /\baun\b/,
+  /\bnecesito\b/,
+  /\bdame\b/,
   /\bespera\b/,
   /\besperame\b/,
+  /\besperar\b/,
+  /\bun momento\b/,
+  /\bun segundo\b/,
+  /\bminutos?\b/,
+  /\bsegundos?\b/,
+  /\bun rato\b/,
   /\bmas tarde\b/,
-  /\bno\b/,
+  /\bdespues\b/,
+  /\bluego\b/,
+  /\bantes de (?:empezar|iniciar|comenzar)\b/,
+  /\bcasi\b/,
+  /\bdetente\b/,
+  /\bpara\b/,
 ];
 
-const AFFIRMATIVE_PATTERNS: readonly RegExp[] = [
-  /\bclaro que si\b/,
-  /\bsi estoy list[oa]\b/,
-  /\bsi estamos list[oa]s\b/,
-  /\bestoy list[oa]\b/,
-  /\bestamos list[oa]s\b/,
-  /\blist[oa]s?\b/,
-  /\bpor supuesto\b/,
-  /\bde acuerdo\b/,
-  /\bhagamoslo\b/,
-  /\bcuando quieras\b/,
-  /\bcomencemos\b/,
-  /\bempecemos\b/,
-  /\biniciemos\b/,
-  /\bcomenzar\b/,
-  /\bempezar\b/,
-  /\biniciar\b/,
-  /\badelante\b/,
-  /\bvamos\b/,
-  /\bclaro\b/,
-  /\bsi\b/,
+const CONDITIONAL_OR_DOUBT_PATTERNS: readonly RegExp[] = [
+  /\bsi me\b/,
+  /\bsi nos\b/,
+  /\bsi puedes\b/,
+  /\bsi podemos\b/,
+  /\bcuando\b/,
+  /\btal vez\b/,
+  /\bquizas?\b/,
+  /\bcreo que\b/,
+  /\bsupongo\b/,
+  /\bparece\b/,
+  /\bdepende\b/,
+  /\ba lo mejor\b/,
+  /\bposiblemente\b/,
+  /\bprobablemente\b/,
+  /\bmas o menos\b/,
 ];
+
+const EXPLICIT_AFFIRMATIVE_RE =
+  /^(?:(?:si|ya|ok|okay|bueno|vale|claro)\s+)?(?:claro que si|por supuesto(?: que si)?|si estoy list[oa]|si estamos list[oa]s|estoy list[oa](?: para (?:empezar|iniciar|comenzar))?|estamos list[oa]s(?: para (?:empezar|iniciar|comenzar))?|list[oa]s?(?: para (?:empezar|iniciar|comenzar))?|estoy preparad[oa]|estamos preparad[oa]s|preparad[oa]s?|de acuerdo|hagamoslo|podemos (?:empezar|iniciar|comenzar)|vamos a (?:empezar|iniciar|comenzar)|comencemos|empecemos|iniciemos|adelante(?: (?:vamos|empecemos|iniciemos|comencemos))?|vamos(?: a ello)?|si|claro|dale)(?:\s+(?:adelante|comencemos|empecemos|iniciemos|vamos|por favor|gracias|aura|ya))?$/;
 
 function normalizeSpanishUtterance(raw: string): string {
   return raw
@@ -56,16 +55,32 @@ function normalizeSpanishUtterance(raw: string): string {
 }
 
 export function classifyReadyConfirmation(rawTranscript: string): ReadyConfirmationIntent {
-  const normalized = normalizeSpanishUtterance(rawTranscript);
+  const trimmed = rawTranscript.trim();
+  if (!trimmed) return "ambiguous";
+
+  // Las preguntas no confirman el inicio de la sustentación.
+  if (trimmed.includes("?") || trimmed.includes("¿")) {
+    return "ambiguous";
+  }
+
+  const normalized = normalizeSpanishUtterance(trimmed);
   if (!normalized) return "ambiguous";
 
-  // La negación tiene prioridad absoluta para evitar falsos positivos como "no estoy listo".
-  if (NEGATION_PATTERNS.some((pattern) => pattern.test(normalized))) {
+  // Negación, aplazamiento o "casi" tienen prioridad absoluta para evitar falsos positivos.
+  if (POSTPONEMENT_OR_NEGATION_PATTERNS.some((pattern) => pattern.test(normalized))) {
     return "negative";
   }
-  if (AFFIRMATIVE_PATTERNS.some((pattern) => pattern.test(normalized))) {
+
+  // Condicionales y dudas se tratan como ambiguas (nunca confirman).
+  if (CONDITIONAL_OR_DOUBT_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return "ambiguous";
+  }
+
+  // Solo frases afirmativas explícitas completas confirman el inicio.
+  if (EXPLICIT_AFFIRMATIVE_RE.test(normalized)) {
     return "affirmative";
   }
+
   return "ambiguous";
 }
 

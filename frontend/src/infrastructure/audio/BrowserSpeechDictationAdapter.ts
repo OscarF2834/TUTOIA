@@ -36,7 +36,7 @@ type SpeechRecognitionConstructor = new () => BrowserSpeechRecognitionInstance;
 
 export interface DictationCallbacks {
   onTranscript: (finalText: string, interimText: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, errorCode?: string) => void;
   onEnd: () => void;
 }
 
@@ -90,7 +90,10 @@ export class BrowserSpeechDictationAdapter {
 
     instance.onerror = (event) => {
       if (event.error !== "aborted") {
-        callbacks.onError("No se pudo completar el dictado local; puedes editar o escribir tu respuesta.");
+        callbacks.onError(
+          "No se pudo completar el dictado local; puedes editar o escribir tu respuesta.",
+          event.error,
+        );
       }
     };
 

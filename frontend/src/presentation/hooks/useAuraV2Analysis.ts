@@ -24,6 +24,7 @@ export interface UseAuraV2AnalysisCallbacks {
     scriptId: AuraV2ScriptId,
     params?: Readonly<Record<string, string>>,
     isSummary?: boolean,
+    readyDoc?: FdcDocumentResult | null,
   ) => void;
   readonly onStopSpeech: () => void;
 }
@@ -96,7 +97,7 @@ export function useAuraV2Analysis(callbacks: UseAuraV2AnalysisCallbacks) {
       setAnalysisResult(doc);
       setMetadataStatus("ready");
       const speech = buildCompletedSpeechRequest(doc);
-      callbacksRef.current.onPlayScript(speech.scriptId, speech.params, true);
+      callbacksRef.current.onPlayScript(speech.scriptId, speech.params, true, doc);
     } catch (err) {
       if (metadataAbortRef.current === controller) metadataAbortRef.current = null;
       if (!mountedRef.current || expectedRunId !== runIdRef.current) return;

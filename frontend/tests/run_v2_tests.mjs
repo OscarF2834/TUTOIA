@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import esbuild from "esbuild";
+import { runExperienceIntegrationTests } from "./run_v2_integration_tests.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
@@ -260,6 +261,12 @@ async function runStateMachineTests() {
   assert.equal(confirmMod.classifyReadyConfirmation("Todavía no"), "negative");
   assert.equal(confirmMod.classifyReadyConfirmation("Necesito un momento"), "negative");
   assert.equal(confirmMod.classifyReadyConfirmation("Espera un segundo"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("casi estoy listo"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("si me das dos minutos"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("quiero esperar antes de empezar"), "negative");
+  assert.equal(confirmMod.classifyReadyConfirmation("¿estamos listos?"), "ambiguous");
+  assert.equal(confirmMod.classifyReadyConfirmation("tal vez sí"), "ambiguous");
+  assert.equal(confirmMod.classifyReadyConfirmation("creo que sí"), "ambiguous");
   assert.equal(confirmMod.classifyReadyConfirmation("ehhh"), "ambiguous");
   assert.equal(confirmMod.classifyReadyConfirmation("tal vez"), "ambiguous");
   assert.equal(confirmMod.classifyReadyConfirmation(""), "ambiguous");
@@ -440,6 +447,7 @@ async function runVoiceControllerTests() {
 try {
   await runStateMachineTests();
   await runVoiceControllerTests();
+  await runExperienceIntegrationTests();
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }
