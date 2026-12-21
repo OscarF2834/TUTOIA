@@ -257,4 +257,21 @@ TUTOIA/
 
 ---
 
+## 📚 Directorio de documentación
+
+Consulta toda la documentación del proyecto organizada por tema:
+
+| Documento | Descripción |
+| :--- | :--- |
+| [docs/resumen-proyecto.md](./docs/resumen-proyecto.md) | **Resumen integral actual**: arquitectura real, módulos 1–3B, flujo de voz/audio (STT → LLM → TTS sobre HTTP, sin WebSocket), API, migraciones, librerías y variables de entorno. |
+| [docs/arquitectura.md](./docs/arquitectura.md) | Decisiones de diseño y justificación técnica del MVP V1. |
+| [docs/requerimientos.md](./docs/requerimientos.md) | Requerimientos funcionales y no funcionales del proyecto. |
+| [docs/reglas/README.md](./docs/reglas/README.md) | Índice y normativa obligatoria de ingeniería de TutoIA. |
+| [docs/reglas/01-arquitectura-y-srp.md](./docs/reglas/01-arquitectura-y-srp.md) | Capas de Clean Architecture, regla de dependencia, SRP y límites de líneas. |
+| [docs/reglas/02-patrones-refactoring-guru.md](./docs/reglas/02-patrones-refactoring-guru.md) | Catálogo de patrones de diseño aplicados al dominio de TutoIA. |
+| [docs/reglas/03-componentes-atomicos-ui.md](./docs/reglas/03-componentes-atomicos-ui.md) | Estándar de componentes atómicos reutilizables en `frontend/src/presentation/components/ui/`. |
+| [docs/reglas/04-diseno-frontend-academico.md](./docs/reglas/04-diseno-frontend-academico.md) | Sistema visual institucional *Academic SaaS*, accesibilidad y estados UX. |
+
+---
+
 *Proyecto de grado · Unidades Tecnológicas de Santander · 2026.*

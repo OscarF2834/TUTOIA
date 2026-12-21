@@ -5,6 +5,7 @@ from app.domain.entities.fdc_analysis import FdcAnalysis
 from app.domain.entities.fdc_document import FdcDocument, FdcType, Modality
 from app.domain.entities.project import Project
 from app.domain.ports.ai_fdc_analyzer_port import RemoteFileRef
+from app.domain.ports.analysis_progress_port import AnalysisProgressPort
 from app.domain.strategies.fdc_analysis_strategy import FdcAnalysisStrategy
 
 
@@ -32,6 +33,7 @@ class FdcIngestionContext:
     sha256: str = ""
     extracted_text: str = ""
     remote_file: RemoteFileRef | None = None
+    progress: AnalysisProgressPort | None = None
 
 
 @dataclass(frozen=True)

@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     V2_SPEECH_MAX_TRACKED_CLIENTS: int = Field(default=256, ge=1, le=2048)
     V2_ENABLE_GEMINI_TTS_FALLBACK: bool = False
     V2_GEMINI_TTS_MAX_FALLBACKS_PER_WINDOW: int = Field(default=5, ge=1, le=60)
+    V2_ANALYSIS_STREAM_TIMEOUT_SECONDS: float = Field(default=90.0, ge=0.2, le=300.0)
 
     @field_validator("DATABASE_URL")
     @classmethod

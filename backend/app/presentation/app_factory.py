@@ -8,6 +8,9 @@ from app.core.settings import get_settings
 from app.presentation.api.v1.routers.defense_router import router as defense_router
 from app.presentation.api.v1.routers.fdc_router import router as fdc_router
 from app.presentation.api.v1.routers.validation_router import router as validation_router
+from app.presentation.api.v2.routers.aura_v2_fdc_router import (
+    router as aura_v2_fdc_router,
+)
 from app.presentation.api.v2.routers.aura_v2_router import router as aura_v2_router
 from app.presentation.error_handlers import register_exception_handlers
 
@@ -34,4 +37,5 @@ def register_fdc_module(app: FastAPI, container: Container | None = None) -> Non
     app.include_router(defense_router, prefix="/api/v1")
     app.include_router(validation_router, prefix="/api/v1")
     app.include_router(aura_v2_router, prefix="/api/v2")
+    app.include_router(aura_v2_fdc_router, prefix="/api/v2")
     register_exception_handlers(app)

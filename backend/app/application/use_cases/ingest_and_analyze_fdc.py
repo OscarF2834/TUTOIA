@@ -18,6 +18,7 @@ from app.domain.events.fdc_events import FdcDocumentAnalyzedEvent, FdcIngestionF
 from app.domain.exceptions.fdc_exceptions import FdcDomainError
 from app.domain.factories.fdc_strategy_factory import FdcStrategyFactory
 from app.domain.ports.ai_fdc_analyzer_port import AiFdcAnalyzerPort
+from app.domain.ports.analysis_progress_port import AnalysisProgressPort
 from app.domain.ports.file_storage_port import FileStoragePort
 from app.domain.ports.repositories import (
     FdcAnalysisRepositoryPort,
@@ -51,15 +52,36 @@ class IngestAndAnalyzeFdcUseCase:
         self._uow = uow
         self._event_bus = event_bus
 
-    def execute(self, cmd: FdcUploadCommand) -> FdcDocumentView:
+    def execute(
+        self,
+        cmd: FdcUploadCommand,
+        progress: AnalysisProgressPort | None = None,
+    ) -> FdcDocumentView:
         """Ejecuta validación, almacenamiento, análisis IA y persistencia transaccional."""
         try:
             strategy = FdcStrategyFactory.create(cmd.fdc_type, modality=cmd.modality)
-            ctx = FdcIngestionContext(filename=cmd.filename, content=cmd.content, strategy=strategy)
+            ctx = FdcIngestionContext(
+                filename=cmd.filename,
+                content=cmd.content,
+                strategy=strategy,
+                progress=progress,
+            )
             self._pipeline_builder(strategy).handle(ctx)
+
+            if progress is not None and progress.is_cancelled():
+                raise FdcDomainError(
+                    message="Análisis cancelado por desconexión del cliente.",
+                    code="V2_ANALYSIS_CANCELLED",
+                )
 
             storage_path = self._storage.save(ctx.content, ctx.extension)
             extraction, metrics = self._analyzer.analyze(ctx.remote_file, strategy)  # type: ignore[arg-type]
+
+            if progress is not None and progress.is_cancelled():
+                raise FdcDomainError(
+                    message="Análisis cancelado por desconexión del cliente.",
+                    code="V2_ANALYSIS_CANCELLED",
+                )
 
             now = datetime.now(timezone.utc)
             project = self._build_project(cmd, extraction, now)
