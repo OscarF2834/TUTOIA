@@ -3,6 +3,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application.facades.aura_v2_facade import AuraV2Facade
+from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
 from app.application.facades.fdc_ingestion_facade import FdcIngestionFacade
 from app.application.facades.sustentacion_facade import SustentacionFacade
 from app.application.facades.validation_history_facade import ValidationHistoryFacade
@@ -30,13 +31,15 @@ from app.core.v1_adapter_builders import (
 )
 from app.core.v2_container_wiring import (
     build_aura_v2_facade,
+    build_aura_v2_session_facade,
     build_v2_rate_limiter,
+    build_v2_session_planner,
     build_v2_tts_adapter,
     close_v2_tts_resources,
 )
 from app.domain.ports.acta_builder_port import ActaBuilderFactoryPort
 from app.domain.ports.ai_fdc_analyzer_port import AiFdcAnalyzerPort
-from app.domain.ports.aura_v2_ports import V2RateLimiterPort
+from app.domain.ports.aura_v2_ports import V2RateLimiterPort, V2SessionPlannerPort
 from app.domain.ports.defense_ai_ports import DefenseAiDialogPort, SpeechSttPort, SpeechTtsPort
 from app.domain.ports.rubric_provider_port import RubricProviderPort
 from app.domain.strategies.fdc_analysis_strategy import FdcAnalysisStrategy
@@ -45,6 +48,7 @@ from app.infrastructure.adapters.json_rubric_provider_adapter import JsonRubricP
 from app.infrastructure.builders.acta_builder_factory import ActaBuilderFactory
 from app.infrastructure.db import models  # noqa: F401
 from app.infrastructure.db.base import Base
+from app.infrastructure.db.schema_migrations import ensure_defense_session_v2_columns
 from app.infrastructure.db.repositories.sqlalchemy_defense_repository import (
     SqlAlchemyDefenseRepository,
 )
@@ -76,6 +80,7 @@ class Container:
         acta_builder_factory: ActaBuilderFactoryPort | None = None,
         v2_tts_adapter: SpeechTtsPort | None = None,
         v2_rate_limiter: V2RateLimiterPort | None = None,
+        v2_session_planner: V2SessionPlannerPort | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine or build_engine(settings.DATABASE_URL)
@@ -101,6 +106,7 @@ class Container:
         self.acta_builder_factory: ActaBuilderFactoryPort = acta_builder_factory or ActaBuilderFactory()
         self.v2_tts_adapter: SpeechTtsPort = build_v2_tts_adapter(settings, v2_tts_adapter)
         self.v2_rate_limiter: V2RateLimiterPort = build_v2_rate_limiter(settings, v2_rate_limiter)
+        self.v2_session_planner: V2SessionPlannerPort = build_v2_session_planner(settings, v2_session_planner)
 
     @staticmethod
     def _build_dialog_adapter(
@@ -129,8 +135,9 @@ class Container:
         return build_v1_event_bus()
 
     def init_db(self) -> None:
-        """Crea las tablas registradas si aún no existen."""
+        """Crea las tablas registradas y aplica migraciones incrementales V2."""
         Base.metadata.create_all(bind=self.engine)
+        ensure_defense_session_v2_columns(self.engine)
 
     def close(self) -> None:
         """Libera ejecutores y recursos gestionados durante el apagado de la aplicación."""
@@ -239,7 +246,14 @@ class Container:
 
     def aura_v2_facade(self) -> AuraV2Facade:
         """Construye AuraV2Facade aislada para TutoIA V2."""
-        return build_aura_v2_facade(
-            tts_port=self.v2_tts_adapter,
-            rate_limiter=self.v2_rate_limiter,
+        return build_aura_v2_facade(tts_port=self.v2_tts_adapter, rate_limiter=self.v2_rate_limiter)
+
+    def aura_v2_session_facade(self, session: Session) -> AuraV2SessionFacade:
+        """Construye AuraV2SessionFacade acoplada a la sesión DB."""
+        return build_aura_v2_session_facade(
+            session,
+            rubric_provider=self.rubric_provider,
+            planner_port=self.v2_session_planner,
+            event_bus=self.event_bus,
+            default_max_follow_ups=self.settings.V2_MAX_FOLLOW_UPS_PER_QUESTION,
         )

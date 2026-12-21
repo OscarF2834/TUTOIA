@@ -29,3 +29,22 @@ class DefenseSessionModel(Base):
     final_summary: Mapped[dict | None] = mapped_column(JsonVariant, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    experience_version: Mapped[str] = mapped_column(
+        String(10),
+        nullable=False,
+        default="v1",
+        server_default="v1",
+        index=True,
+    )
+    max_follow_ups_per_question: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+        unique=True,
+        index=True,
+    )

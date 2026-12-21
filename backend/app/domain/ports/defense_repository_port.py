@@ -17,6 +17,16 @@ class DefenseSessionRepositoryPort(Protocol):
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         """Recupera una sesión por su identificador."""
 
+    def get_session_by_idempotency_key(self, idempotency_key: str) -> DefenseSession | None:
+        """Recupera una sesión previamente registrada con la misma clave de idempotencia."""
+
+    def get_active_session_for_document(
+        self,
+        fdc_document_id: UUID,
+        experience_version: str,
+    ) -> DefenseSession | None:
+        """Recupera la sesión activa más reciente de una versión para un documento FDC."""
+
     def add_turn(self, turn: DefenseTurn) -> None:
         """Agrega un turno evaluado a la sesión."""
 

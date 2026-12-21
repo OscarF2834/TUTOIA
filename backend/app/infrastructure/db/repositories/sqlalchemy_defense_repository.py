@@ -42,6 +42,9 @@ class SqlAlchemyDefenseRepository:
             final_summary=summary_dict,
             created_at=defense_session.created_at,
             completed_at=defense_session.completed_at,
+            experience_version=defense_session.experience_version,
+            max_follow_ups_per_question=defense_session.max_follow_ups_per_question,
+            idempotency_key=defense_session.idempotency_key,
         )
         self._session.add(model)
 
@@ -61,9 +64,36 @@ class SqlAlchemyDefenseRepository:
 
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         model = self._session.get(DefenseSessionModel, session_id)
-        if model is None:
-            return None
-        summary = self._map_summary(model.final_summary) if model.final_summary else None
+        return self._map_session(model) if model is not None else None
+
+    def get_session_by_idempotency_key(self, idempotency_key: str) -> DefenseSession | None:
+        model = (
+            self._session.query(DefenseSessionModel)
+            .filter(DefenseSessionModel.idempotency_key == idempotency_key)
+            .first()
+        )
+        return self._map_session(model) if model is not None else None
+
+    def get_active_session_for_document(
+        self,
+        fdc_document_id: UUID,
+        experience_version: str,
+    ) -> DefenseSession | None:
+        model = (
+            self._session.query(DefenseSessionModel)
+            .filter(
+                DefenseSessionModel.fdc_document_id == fdc_document_id,
+                DefenseSessionModel.experience_version == experience_version,
+                DefenseSessionModel.state != DefenseStateStatus.COMPLETED.value,
+            )
+            .order_by(DefenseSessionModel.created_at.desc())
+            .first()
+        )
+        return self._map_session(model) if model is not None else None
+
+    @classmethod
+    def _map_session(cls, model: DefenseSessionModel) -> DefenseSession:
+        summary = cls._map_summary(model.final_summary) if model.final_summary else None
         return DefenseSession(
             id=model.id,
             fdc_document_id=model.fdc_document_id,
@@ -76,6 +106,9 @@ class SqlAlchemyDefenseRepository:
             final_summary=summary,
             created_at=model.created_at,
             completed_at=model.completed_at,
+            experience_version=model.experience_version or "v1",
+            max_follow_ups_per_question=model.max_follow_ups_per_question,
+            idempotency_key=model.idempotency_key,
         )
 
     def add_turn(self, turn: DefenseTurn) -> None:

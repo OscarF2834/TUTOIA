@@ -133,6 +133,9 @@ class DefenseSession:
     overall_score: float | None = None
     final_summary: FinalDefenseSummary | None = None
     completed_at: datetime | None = None
+    experience_version: str = "v1"
+    max_follow_ups_per_question: int = 1
+    idempotency_key: str | None = None
 
     def mark_questions_ready(self, questions: list[PlannedQuestion], vocabulary: list[str]) -> None:
         resolve_defense_state(self.state).on_questions_ready(self)

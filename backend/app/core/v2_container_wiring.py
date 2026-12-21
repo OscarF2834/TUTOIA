@@ -1,22 +1,43 @@
 """Ensamblaje de dependencias aislado para TutoIA V2 con política de costo adicional cero."""
 import math
 
+from sqlalchemy.orm import Session
+
 from app.application.facades.aura_v2_facade import AuraV2Facade
+from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
+from app.application.observers.event_bus import InMemoryEventBus
+from app.application.use_cases.create_v2_defense_session import CreateV2DefenseSessionUseCase
+from app.application.use_cases.get_v2_defense_session import GetV2DefenseSessionUseCase
 from app.application.use_cases.synthesize_v2_speech import (
     MAX_SYNTHESIZED_AUDIO_BYTES,
     SynthesizeV2SpeechUseCase,
 )
 from app.core.settings import Settings
-from app.domain.ports.aura_v2_ports import V2RateLimiterPort
+from app.domain.ports.aura_v2_ports import V2RateLimiterPort, V2SessionPlannerPort
 from app.domain.ports.defense_ai_ports import SpeechTtsPort
+from app.domain.ports.rubric_provider_port import RubricProviderPort
 from app.domain.services.v2_speech_normalizer import normalize_v2_speech_text
 from app.infrastructure.adapters.edge_tts_adapter import EdgeTtsAdapter, FallbackTtsAdapter
 from app.infrastructure.adapters.gemini_tts_adapter import GeminiTtsAdapter
+from app.infrastructure.adapters.v2_defense_planner_adapter import (
+    FallbackV2SessionPlannerAdapter,
+    GeminiV2DefensePlannerAdapter,
+    HeuristicV2DefensePlannerAdapter,
+)
 from app.infrastructure.adapters.v2_rate_limiter_adapter import (
     QuotaGuardedTtsAdapter,
     SlidingWindowRateLimiter,
 )
 from app.infrastructure.adapters.v2_tts_safety_adapters import TimedTtsAdapter
+from app.infrastructure.db.repositories.sqlalchemy_defense_repository import (
+    SqlAlchemyDefenseRepository,
+)
+from app.infrastructure.db.repositories.sqlalchemy_fdc_repositories import (
+    SqlAlchemyFdcAnalysisRepository,
+    SqlAlchemyFdcDocumentRepository,
+    SqlAlchemyProjectRepository,
+    SqlAlchemyUnitOfWork,
+)
 
 V2_PRIMARY_COLOMBIAN_VOICE = "es-CO-SalomeNeural"
 V2_EDGE_TTS_RATE = "+5%"
@@ -118,4 +139,54 @@ def build_aura_v2_facade(
             rate_limiter=rate_limiter,
             text_normalizer=normalize_v2_speech_text,
         )
+    )
+
+
+def build_v2_session_planner(
+    settings: Settings,
+    override_planner: V2SessionPlannerPort | None = None,
+) -> V2SessionPlannerPort:
+    """Construye el planificador exclusivo V2 (Gemini 3 preguntas + respaldo heurístico V2)."""
+    if override_planner is not None:
+        return override_planner
+    heuristic = HeuristicV2DefensePlannerAdapter()
+    if not settings.GEMINI_API_KEY.strip():
+        return heuristic
+    gemini = GeminiV2DefensePlannerAdapter(
+        api_key=settings.GEMINI_API_KEY,
+        model=settings.GEMINI_DIALOG_MODEL,
+        fallback_models=settings.gemini_dialog_fallback_models,
+        timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
+        max_retries=settings.GEMINI_MAX_RETRIES,
+        base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
+    )
+    return FallbackV2SessionPlannerAdapter(primary=gemini, secondary=heuristic)
+
+
+def build_aura_v2_session_facade(
+    session: Session,
+    *,
+    rubric_provider: RubricProviderPort,
+    planner_port: V2SessionPlannerPort,
+    event_bus: InMemoryEventBus,
+    default_max_follow_ups: int,
+) -> AuraV2SessionFacade:
+    """Ensambla AuraV2SessionFacade acoplada a la sesión DB de la petición."""
+    defense_repo = SqlAlchemyDefenseRepository(session)
+    return AuraV2SessionFacade(
+        create_uc=CreateV2DefenseSessionUseCase(
+            project_repo=SqlAlchemyProjectRepository(session),
+            document_repo=SqlAlchemyFdcDocumentRepository(session),
+            analysis_repo=SqlAlchemyFdcAnalysisRepository(session),
+            defense_repo=defense_repo,
+            rubric_provider=rubric_provider,
+            planner_port=planner_port,
+            uow=SqlAlchemyUnitOfWork(session),
+            event_bus=event_bus,
+            default_max_follow_ups=default_max_follow_ups,
+        ),
+        get_uc=GetV2DefenseSessionUseCase(
+            defense_repo=defense_repo,
+            rubric_provider=rubric_provider,
+        ),
     )
