@@ -438,9 +438,14 @@ export async function runExperienceIntegrationTests() {
     assert.equal(h.current.isDefenseVoiceBusy, false);
     assert.equal(h.current.stage, "DEFENSE_READY_TO_LISTEN");
     assert.equal(sessionCalls.length, 2);
+
+    // Fase 5.3A.1: si hay respuesta grabada, Repetir pregunta la conserva al finalizar
+    h.current.oralCapture.capturedClip = { sizeBytes: 512 };
+    h.render();
+    assert.equal(h.current.stage, "DEFENSE_READY_TO_LISTEN");
     h.unmount();
 
-    console.log("[PASS] useAuraV2Experience integración: 5.2.1 audio bloqueado, bloqueo Repetir, DEFENSE_ERROR y replay");
+    console.log("[PASS] useAuraV2Experience integración: 5.2.1 + 5.3A.1 audio bloqueado, bloqueo Repetir, DEFENSE_ERROR y replay");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

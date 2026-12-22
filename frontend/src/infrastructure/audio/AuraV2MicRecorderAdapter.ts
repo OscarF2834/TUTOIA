@@ -1,7 +1,4 @@
-import {
-  IDLE_AURA_V2_TELEMETRY,
-  type AuraV2AudioTelemetry,
-} from "@/domain/models/auraV2";
+import { IDLE_AURA_V2_TELEMETRY, type AuraV2AudioTelemetry } from "@/domain/models/auraV2";
 import {
   createInitialVadState,
   DEFAULT_AURA_V2_VAD_CONFIG,
@@ -32,20 +29,10 @@ export interface V2MicCallbacks {
   readonly onProcessing: () => void;
   readonly onCaptured: (audio: V2CapturedAudio) => void;
   readonly onError: (code: MicCaptureErrorCode, message: string) => void;
+  readonly shouldContinue?: () => boolean;
 }
 
-const MIME_CANDIDATES = [
-  "audio/webm;codecs=opus",
-  "audio/webm",
-  "audio/ogg;codecs=opus",
-  "audio/ogg",
-  "audio/mp4",
-];
-
-function selectMimeType(): string {
-  if (typeof MediaRecorder === "undefined") return "";
-  return MIME_CANDIDATES.find((c) => MediaRecorder.isTypeSupported(c)) ?? "";
-}
+const MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg", "audio/mp4"];
 
 function classifyMicError(err: unknown): { code: MicCaptureErrorCode; message: string } {
   const name = err instanceof DOMException || err instanceof Error ? err.name : "";
@@ -56,6 +43,17 @@ function classifyMicError(err: unknown): { code: MicCaptureErrorCode; message: s
     return { code: "unavailable", message: "No se detectó un micrófono disponible en este equipo." };
   }
   return { code: "unavailable", message: "No fue posible acceder al micrófono en este momento." };
+}
+
+function stopStreamTracks(stream: MediaStream | null): void {
+  stream?.getTracks().forEach((track) => {
+    track.onended = null;
+    try {
+      track.stop();
+    } catch {
+      // Track ya detenido
+    }
+  });
 }
 
 export class AuraV2MicRecorderAdapter {
@@ -72,14 +70,17 @@ export class AuraV2MicRecorderAdapter {
   private startedAtMs = 0;
   private lastTickMs = 0;
   private activeMimeType = "audio/webm";
+  private startAttemptId = 0;
+  private recordingToken = 0;
+  private isRequesting = false;
   private disposed = false;
 
   constructor(config: AuraV2VadConfig = DEFAULT_AURA_V2_VAD_CONFIG) {
     this.config = config;
   }
 
-  get isRecording(): boolean {
-    return this.recorder?.state === "recording";
+  get isActive(): boolean {
+    return this.isRequesting || this.recorder?.state === "recording";
   }
 
   setAutoStopOnSilence(enabled: boolean): void {
@@ -87,53 +88,76 @@ export class AuraV2MicRecorderAdapter {
   }
 
   async start(callbacks: V2MicCallbacks, autoStopOnSilence = true): Promise<boolean> {
-    if (this.disposed) return false;
-    this.cancel();
+    if (this.disposed || this.isActive) return false;
+    const attemptId = ++this.startAttemptId;
+    this.isRequesting = true;
     this.callbacks = callbacks;
     this.autoStopOnSilence = autoStopOnSilence;
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      this.isRequesting = false;
       callbacks.onError("unsupported", "Tu navegador no soporta grabación local de audio.");
       return false;
     }
 
+    let acquiredStream: MediaStream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      acquiredStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch (err) {
-      const classified = classifyMicError(err);
-      callbacks.onError(classified.code, classified.message);
+      this.isRequesting = false;
+      if (!this.disposed && attemptId === this.startAttemptId) {
+        const classified = classifyMicError(err);
+        callbacks.onError(classified.code, classified.message);
+      }
       return false;
     }
 
-    if (this.disposed) {
-      this.releaseStream();
+    this.isRequesting = false;
+    const blockedByCaller = callbacks.shouldContinue ? !callbacks.shouldContinue() : false;
+    if (this.disposed || attemptId !== this.startAttemptId || blockedByCaller) {
+      stopStreamTracks(acquiredStream);
       return false;
     }
-    this.launchRecorder();
-    return true;
+
+    this.stream = acquiredStream;
+    return this.launchRecorder(callbacks);
   }
 
   finish(): void {
     if (this.recorder && this.recorder.state === "recording") {
       this.stopIntent = "finish";
-      this.recorder.stop();
+      try {
+        this.recorder.stop();
+      } catch {
+        this.abortWithError("unavailable", "No fue posible finalizar la grabación del micrófono.");
+      }
     }
   }
 
   cancel(): void {
+    this.startAttemptId += 1;
+    this.recordingToken += 1;
+    this.isRequesting = false;
     this.stopIntent = "cancel";
     this.stopMonitoring();
-    if (this.recorder && this.recorder.state === "recording") {
-      try {
-        this.recorder.stop();
-      } catch {
-        // Ya detenida
+    const rec = this.recorder;
+    this.recorder = null;
+    if (rec) {
+      rec.ondataavailable = null;
+      rec.onstop = null;
+      rec.onerror = null;
+      if (rec.state === "recording") {
+        try {
+          rec.stop();
+        } catch {
+          // Ya detenida
+        }
       }
     }
-    this.recorder = null;
-    this.releaseStream();
+    stopStreamTracks(this.stream);
+    this.stream = null;
     this.chunks = [];
   }
 
@@ -143,51 +167,73 @@ export class AuraV2MicRecorderAdapter {
     this.callbacks = null;
   }
 
-  private launchRecorder(): void {
-    if (!this.stream) return;
+  private launchRecorder(callbacks: V2MicCallbacks): boolean {
+    if (!this.stream) return false;
+    const recToken = ++this.recordingToken;
     this.chunks = [];
     this.vadState = createInitialVadState();
     this.startedAtMs = performance.now();
     this.lastTickMs = this.startedAtMs;
 
-    const chosenMime = selectMimeType();
-    const recorder = chosenMime
-      ? new MediaRecorder(this.stream, { mimeType: chosenMime })
-      : new MediaRecorder(this.stream);
-    this.activeMimeType = recorder.mimeType || chosenMime || "audio/webm";
-    this.recorder = recorder;
+    this.stream.getTracks().forEach((track) => {
+      track.onended = () => {
+        if (!this.disposed && recToken === this.recordingToken && this.stopIntent !== "finish") {
+          this.abortWithError("unavailable", "Se desconectó el micrófono durante la grabación.");
+        }
+      };
+    });
 
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) this.chunks.push(event.data);
-    };
-    recorder.onstop = () => void this.handleStop();
+    try {
+      const chosenMime = MIME_CANDIDATES.find((c) => MediaRecorder.isTypeSupported(c)) ?? "";
+      const recorder = chosenMime ? new MediaRecorder(this.stream, { mimeType: chosenMime }) : new MediaRecorder(this.stream);
+      this.activeMimeType = recorder.mimeType || chosenMime || "audio/webm";
+      this.recorder = recorder;
 
-    recorder.start(250);
-    this.startMonitoring();
+      recorder.ondataavailable = (event) => {
+        if (!this.disposed && recToken === this.recordingToken && event.data.size > 0) this.chunks.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (!this.disposed && recToken === this.recordingToken) {
+          this.abortWithError("unavailable", "Ocurrió un error al capturar el audio del micrófono.");
+        }
+      };
+      recorder.onstop = () => {
+        if (!this.disposed && recToken === this.recordingToken) void this.handleStop(recToken, callbacks);
+      };
+
+      recorder.start(250);
+      this.startMonitoring(recToken, callbacks);
+      return true;
+    } catch {
+      this.abortWithError("unavailable", "No fue posible iniciar la grabación en este navegador.");
+      return false;
+    }
   }
 
-  private async handleStop(): Promise<void> {
+  private abortWithError(code: MicCaptureErrorCode, message: string): void {
+    const cb = this.callbacks;
+    this.cancel();
+    cb?.onFrame({ telemetry: IDLE_AURA_V2_TELEMETRY, elapsedSeconds: 0, hasSpoken: false, silenceCountdownMs: null });
+    cb?.onError(code, message);
+  }
+
+  private async handleStop(recToken: number, callbacks: V2MicCallbacks): Promise<void> {
     this.stopMonitoring();
     const intent = this.stopIntent;
     const rawChunks = this.chunks;
     const durationSeconds = Math.max(1, Math.round((performance.now() - this.startedAtMs) / 1000));
     const hadVoice = this.vadState.hasSpoken;
     this.chunks = [];
-    this.releaseStream();
+    stopStreamTracks(this.stream);
+    this.stream = null;
     this.recorder = null;
 
-    this.callbacks?.onFrame({
-      telemetry: IDLE_AURA_V2_TELEMETRY,
-      elapsedSeconds: 0,
-      hasSpoken: false,
-      silenceCountdownMs: null,
-    });
-
-    if (intent !== "finish" || this.disposed) return;
+    callbacks.onFrame({ telemetry: IDLE_AURA_V2_TELEMETRY, elapsedSeconds: 0, hasSpoken: false, silenceCountdownMs: null });
+    if (intent !== "finish" || this.disposed || recToken !== this.recordingToken) return;
 
     const rawBlob = new Blob(rawChunks, { type: this.activeMimeType });
     if (rawChunks.length === 0 || rawBlob.size < this.config.minAudioBytes || !hadVoice) {
-      this.callbacks?.onError(
+      callbacks.onError(
         "empty",
         hadVoice
           ? "La grabación quedó vacía. Intenta responder nuevamente."
@@ -196,74 +242,67 @@ export class AuraV2MicRecorderAdapter {
       return;
     }
 
-    this.callbacks?.onProcessing();
+    callbacks.onProcessing();
     try {
       const normalized = await normalizeRecordedAudioForBackend(rawBlob, this.activeMimeType);
-      if (this.disposed) return;
-      this.callbacks?.onCaptured({
-        blob: normalized.blob,
-        filename: normalized.filename,
-        durationSeconds,
-        sizeBytes: normalized.blob.size,
-      });
+      if (this.disposed || recToken !== this.recordingToken) return;
+      callbacks.onCaptured({ blob: normalized.blob, filename: normalized.filename, durationSeconds, sizeBytes: normalized.blob.size });
     } catch {
-      if (!this.disposed) {
-        this.callbacks?.onError("processing", "No fue posible procesar el audio grabado en este navegador.");
+      if (!this.disposed && recToken === this.recordingToken) {
+        callbacks.onError("processing", "No fue posible procesar el audio grabado en este navegador.");
       }
     }
   }
 
-  private startMonitoring(): void {
+  private startMonitoring(recToken: number, callbacks: V2MicCallbacks): void {
     if (!this.stream) return;
-    const Ctor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
-    const ctx = new Ctor();
-    this.audioCtx = ctx;
+    try {
+      const ctx = new Ctor();
+      this.audioCtx = ctx;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.72;
+      ctx.createMediaStreamSource(this.stream).connect(analyser);
 
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 128;
-    analyser.smoothingTimeConstant = 0.72;
-    ctx.createMediaStreamSource(this.stream).connect(analyser);
+      const timeData = new Uint8Array(analyser.fftSize);
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
 
-    const timeData = new Uint8Array(analyser.fftSize);
-    const freqData = new Uint8Array(analyser.frequencyBinCount);
+      const tick = (now: number) => {
+        if (this.disposed || recToken !== this.recordingToken || !this.recorder || this.recorder.state !== "recording") return;
+        const dt = Math.min(120, Math.max(0, now - this.lastTickMs));
+        this.lastTickMs = now;
+        analyser.getByteTimeDomainData(timeData);
+        let sqSum = 0;
+        for (let i = 0; i < timeData.length; i += 1) {
+          const norm = (timeData[i] - 128) / 128;
+          sqSum += norm * norm;
+        }
+        const rms = Math.sqrt(sqSum / timeData.length);
+        const elapsedMs = now - this.startedAtMs;
+        const vad = evaluateVadTick(this.vadState, rms, dt, elapsedMs, this.autoStopOnSilence, this.config);
+        this.vadState = vad.nextState;
 
-    const tick = (now: number) => {
-      if (!this.recorder || this.recorder.state !== "recording") return;
-      const dt = Math.min(120, Math.max(0, now - this.lastTickMs));
-      this.lastTickMs = now;
+        analyser.getByteFrequencyData(freqData);
+        const bins = Array.from({ length: 32 }, (_, idx) => (idx < freqData.length ? freqData[idx] / 255 : 0));
+        callbacks.onFrame({
+          telemetry: { audioLevel: Math.min(1, rms * 4.5), frequencyBins: bins, source: "microphone" },
+          elapsedSeconds: Math.floor(elapsedMs / 1000),
+          hasSpoken: vad.nextState.hasSpoken,
+          silenceCountdownMs: vad.silenceCountdownMs,
+        });
 
-      analyser.getByteTimeDomainData(timeData);
-      let sqSum = 0;
-      for (let i = 0; i < timeData.length; i += 1) {
-        const norm = (timeData[i] - 128) / 128;
-        sqSum += norm * norm;
-      }
-      const rms = Math.sqrt(sqSum / timeData.length);
-      const elapsedMs = now - this.startedAtMs;
-      const vad = evaluateVadTick(this.vadState, rms, dt, elapsedMs, this.autoStopOnSilence, this.config);
-      this.vadState = vad.nextState;
-
-      analyser.getByteFrequencyData(freqData);
-      const bins = Array.from({ length: 32 }, (_, idx) => (idx < freqData.length ? freqData[idx] / 255 : 0));
-
-      this.callbacks?.onFrame({
-        telemetry: { audioLevel: Math.min(1, rms * 4.5), frequencyBins: bins, source: "microphone" },
-        elapsedSeconds: Math.floor(elapsedMs / 1000),
-        hasSpoken: vad.nextState.hasSpoken,
-        silenceCountdownMs: vad.silenceCountdownMs,
-      });
-
-      if (vad.shouldAutoStopOnSilence || vad.maxDurationReached) {
-        this.finish();
-        return;
-      }
+        if (vad.shouldAutoStopOnSilence || vad.maxDurationReached) {
+          this.finish();
+          return;
+        }
+        this.rafId = window.requestAnimationFrame(tick);
+      };
       this.rafId = window.requestAnimationFrame(tick);
-    };
-
-    this.rafId = window.requestAnimationFrame(tick);
+    } catch {
+      this.stopMonitoring();
+    }
   }
 
   private stopMonitoring(): void {
@@ -275,13 +314,6 @@ export class AuraV2MicRecorderAdapter {
       const ctx = this.audioCtx;
       this.audioCtx = null;
       if (ctx.state !== "closed") void ctx.close().catch(() => {});
-    }
-  }
-
-  private releaseStream(): void {
-    if (this.stream) {
-      this.stream.getTracks().forEach((track) => track.stop());
-      this.stream = null;
     }
   }
 }

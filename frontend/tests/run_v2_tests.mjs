@@ -132,7 +132,10 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
   assert.equal(s.visualState, "bienvenida");
 
-  // Phase 5.3A: local oral capture transitions
+  // Phase 5.3A / 5.3A.1: local oral capture transitions & preserve captured answer on replay
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_REQUESTING" });
+  assert.equal(s.stage, "DEFENSE_REQUESTING_PERMISSION");
+  assert.equal(s.visualState, "analizando");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_STARTED" });
   assert.equal(s.stage, "DEFENSE_LISTENING");
   assert.equal(s.visualState, "escuchando");
@@ -142,9 +145,13 @@ async function runStateMachineTests() {
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_COMPLETED" });
   assert.equal(s.stage, "DEFENSE_ANSWER_CAPTURED");
   assert.equal(s.visualState, "bienvenida");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_STARTED" });
+  assert.equal(s.stage, "DEFENSE_ACTIVE");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_ENDED", hasCapturedAnswer: true });
+  assert.equal(s.stage, "DEFENSE_ANSWER_CAPTURED", "Repetir pregunta debe conservar respuesta grabada");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_CANCELLED" });
   assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
-  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_STARTED" });
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_REQUESTING" });
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_FAILED", reason: "Permiso denegado" });
   assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
   assert.equal(s.lastNotice, "Permiso denegado");
@@ -704,7 +711,76 @@ async function runOralCaptureTests() {
   assert.equal(errCode, "empty");
   mic3.dispose();
 
-  console.log("[PASS] auraV2VadRules + AuraV2MicRecorderAdapter (permisos, VAD, captura local, vacío y limpieza)");
+  // 4. Fase 5.3A.1: inicios concurrentes bloqueados + cancelación durante getUserMedia detiene stream tardío
+  let resolveSlowMic;
+  let getUserMediaCalls = 0;
+  let lateTracksStopped = 0;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia() {
+          getUserMediaCalls += 1;
+          return new Promise((resolve) => {
+            resolveSlowMic = () =>
+              resolve({
+                getTracks: () => [{ onended: null, stop: () => { lateTracksStopped += 1; } }],
+              });
+          });
+        },
+      },
+    },
+  });
+  const mic4 = new AuraV2MicRecorderAdapter(cfg);
+  const pFirst = mic4.start({ onFrame() {}, onProcessing() {}, onCaptured() {}, onError() {} });
+  const secondBlocked = await mic4.start({ onFrame() {}, onProcessing() {}, onCaptured() {}, onError() {} });
+  assert.equal(secondBlocked, false, "Inicio concurrente debe bloquearse");
+  assert.equal(getUserMediaCalls, 1);
+  mic4.cancel();
+  resolveSlowMic();
+  assert.equal(await pFirst, false);
+  assert.equal(lateTracksStopped, 1, "Stream tardío tras cancel debe detenerse de inmediato");
+
+  // 5. shouldContinue() == false post-getUserMedia (ej. AURA empezó a hablar) detiene stream sin grabar
+  const mic5 = new AuraV2MicRecorderAdapter(cfg);
+  const pBlockedPost = mic5.start({
+    shouldContinue: () => false,
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() {},
+    onError() {},
+  });
+  resolveSlowMic();
+  assert.equal(await pBlockedPost, false);
+  assert.equal(lateTracksStopped, 2);
+
+  // 6. Desconexión del micrófono (track.onended) y callbacks obsoletos aislados
+  let lastTrackRef = null;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        async getUserMedia() {
+          const track = { onended: null, stop: () => { trackStopped += 1; } };
+          lastTrackRef = track;
+          return { getTracks: () => [track] };
+        },
+      },
+    },
+  });
+  let disconnectErr = null;
+  const mic6 = new AuraV2MicRecorderAdapter(cfg);
+  await mic6.start({
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() { throw new Error("no debe capturar tras desconexión"); },
+    onError(code) { disconnectErr = code; },
+  });
+  lastTrackRef.onended();
+  assert.equal(disconnectErr, "unavailable");
+  mic6.dispose();
+
+  console.log("[PASS] auraV2VadRules + AuraV2MicRecorderAdapter (permisos, concurrencia, stream tardío, desconexión y limpieza)");
 }
 
 try {

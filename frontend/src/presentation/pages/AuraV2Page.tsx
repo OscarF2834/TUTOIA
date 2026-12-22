@@ -22,11 +22,13 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
     experience.stage === "PREPARING_DEFENSE" ||
     experience.stage === "DEFENSE_ACTIVE" ||
     experience.stage === "DEFENSE_READY_TO_LISTEN" ||
+    experience.stage === "DEFENSE_REQUESTING_PERMISSION" ||
     experience.stage === "DEFENSE_LISTENING" ||
     experience.stage === "DEFENSE_PROCESSING_AUDIO" ||
     experience.stage === "DEFENSE_ANSWER_CAPTURED" ||
     experience.stage === "DEFENSE_ERROR";
   const isCaptureBusy =
+    experience.stage === "DEFENSE_REQUESTING_PERMISSION" ||
     experience.stage === "DEFENSE_LISTENING" ||
     experience.stage === "DEFENSE_PROCESSING_AUDIO";
   const stageLabel = isDefenseStage

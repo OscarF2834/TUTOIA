@@ -8,7 +8,9 @@ import {
 
 export interface UseAuraV2OralCaptureDeps {
   readonly isAuraSpeaking: () => boolean;
+  readonly canCaptureStage: () => boolean;
   readonly onTelemetry: (frame: AuraV2AudioTelemetry) => void;
+  readonly onRequestingPermission: () => void;
   readonly onStarted: () => void;
   readonly onProcessing: () => void;
   readonly onCaptured: () => void;
@@ -33,7 +35,10 @@ export function useAuraV2OralCapture(deps: UseAuraV2OralCaptureDeps) {
   const adapterRef = useRef<AuraV2MicRecorderAdapter | null>(null);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
+  const isStartingRef = useRef(false);
   const playbackUrlRef = useRef<string | null>(null);
+  const capturedClipRef = useRef<OralCapturedClip | null>(null);
+  capturedClipRef.current = capturedClip;
   const depsRef = useRef(deps);
   depsRef.current = deps;
 
@@ -52,8 +57,16 @@ export function useAuraV2OralCapture(deps: UseAuraV2OralCaptureDeps) {
   }, []);
 
   const startCapture = useCallback(async () => {
-    if (depsRef.current.isAuraSpeaking()) return;
+    if (
+      isStartingRef.current ||
+      adapterRef.current?.isActive ||
+      depsRef.current.isAuraSpeaking() ||
+      !depsRef.current.canCaptureStage()
+    ) {
+      return;
+    }
 
+    isStartingRef.current = true;
     setHasConsent(true);
     setCaptureErrorCode(null);
     setCaptureError(null);
@@ -62,45 +75,59 @@ export function useAuraV2OralCapture(deps: UseAuraV2OralCaptureDeps) {
     setSilenceCountdownMs(null);
     revokePlaybackUrl();
     setCapturedClip(null);
+    depsRef.current.onRequestingPermission();
 
     const runId = ++runIdRef.current;
     const adapter = getAdapter();
 
-    const started = await adapter.start(
-      {
-        onFrame: (frame) => {
-          if (!mountedRef.current || runIdRef.current !== runId) return;
-          depsRef.current.onTelemetry(frame.telemetry);
-          setElapsedSeconds(frame.elapsedSeconds);
-          setHasSpoken(frame.hasSpoken);
-          setSilenceCountdownMs(frame.silenceCountdownMs);
+    try {
+      const started = await adapter.start(
+        {
+          shouldContinue: () =>
+            mountedRef.current &&
+            runIdRef.current === runId &&
+            !depsRef.current.isAuraSpeaking() &&
+            depsRef.current.canCaptureStage(),
+          onFrame: (frame) => {
+            if (!mountedRef.current || runIdRef.current !== runId) return;
+            depsRef.current.onTelemetry(frame.telemetry);
+            setElapsedSeconds(frame.elapsedSeconds);
+            setHasSpoken(frame.hasSpoken);
+            setSilenceCountdownMs(frame.silenceCountdownMs);
+          },
+          onProcessing: () => {
+            if (!mountedRef.current || runIdRef.current !== runId) return;
+            depsRef.current.onProcessing();
+          },
+          onCaptured: (audio) => {
+            if (!mountedRef.current || runIdRef.current !== runId) return;
+            revokePlaybackUrl();
+            const url = URL.createObjectURL(audio.blob);
+            playbackUrlRef.current = url;
+            setCapturedClip({ ...audio, playbackUrl: url });
+            depsRef.current.onTelemetry(IDLE_AURA_V2_TELEMETRY);
+            depsRef.current.onCaptured();
+          },
+          onError: (code, message) => {
+            if (!mountedRef.current || runIdRef.current !== runId) return;
+            setCaptureErrorCode(code);
+            setCaptureError(message);
+            depsRef.current.onTelemetry(IDLE_AURA_V2_TELEMETRY);
+            depsRef.current.onError(message);
+          },
         },
-        onProcessing: () => {
-          if (!mountedRef.current || runIdRef.current !== runId) return;
-          depsRef.current.onProcessing();
-        },
-        onCaptured: (audio) => {
-          if (!mountedRef.current || runIdRef.current !== runId) return;
-          revokePlaybackUrl();
-          const url = URL.createObjectURL(audio.blob);
-          playbackUrlRef.current = url;
-          setCapturedClip({ ...audio, playbackUrl: url });
-          depsRef.current.onTelemetry(IDLE_AURA_V2_TELEMETRY);
-          depsRef.current.onCaptured();
-        },
-        onError: (code, message) => {
-          if (!mountedRef.current || runIdRef.current !== runId) return;
-          setCaptureErrorCode(code);
-          setCaptureError(message);
-          depsRef.current.onTelemetry(IDLE_AURA_V2_TELEMETRY);
-          depsRef.current.onError(message);
-        },
-      },
-      autoStopOnSilence,
-    );
+        autoStopOnSilence,
+      );
 
-    if (started && mountedRef.current && runIdRef.current === runId) {
-      depsRef.current.onStarted();
+      if (!mountedRef.current || runIdRef.current !== runId) return;
+      if (started) {
+        depsRef.current.onStarted();
+      } else if (!adapter.isActive && depsRef.current.canCaptureStage()) {
+        // Si fue bloqueado post-getUserMedia por cambio de estado o voz de AURA, regresar a listo sin error.
+        depsRef.current.onCancelled();
+      }
+    } finally {
+      isStartingRef.current = false;
     }
   }, [autoStopOnSilence, getAdapter, revokePlaybackUrl]);
 
@@ -108,15 +135,20 @@ export function useAuraV2OralCapture(deps: UseAuraV2OralCaptureDeps) {
     adapterRef.current?.finish();
   }, []);
 
-  const cancelCapture = useCallback(() => {
+  const cancelActiveCapture = useCallback(() => {
     runIdRef.current += 1;
+    isStartingRef.current = false;
     adapterRef.current?.cancel();
     depsRef.current.onTelemetry(IDLE_AURA_V2_TELEMETRY);
     setElapsedSeconds(0);
     setHasSpoken(false);
     setSilenceCountdownMs(null);
-    depsRef.current.onCancelled();
   }, []);
+
+  const cancelCapture = useCallback(() => {
+    cancelActiveCapture();
+    depsRef.current.onCancelled();
+  }, [cancelActiveCapture]);
 
   const discardCaptured = useCallback(() => {
     revokePlaybackUrl();
@@ -141,23 +173,19 @@ export function useAuraV2OralCapture(deps: UseAuraV2OralCaptureDeps) {
   }, []);
 
   const resetCapture = useCallback(() => {
-    runIdRef.current += 1;
-    adapterRef.current?.cancel();
+    cancelActiveCapture();
     revokePlaybackUrl();
     setCapturedClip(null);
-    setElapsedSeconds(0);
-    setHasSpoken(false);
-    setSilenceCountdownMs(null);
     setCaptureErrorCode(null);
     setCaptureError(null);
-    depsRef.current.onTelemetry(IDLE_AURA_V2_TELEMETRY);
-  }, [revokePlaybackUrl]);
+  }, [cancelActiveCapture, revokePlaybackUrl]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       runIdRef.current += 1;
+      isStartingRef.current = false;
       adapterRef.current?.dispose();
       adapterRef.current = null;
       revokePlaybackUrl();
@@ -171,10 +199,12 @@ export function useAuraV2OralCapture(deps: UseAuraV2OralCaptureDeps) {
     hasSpoken,
     silenceCountdownMs,
     capturedClip,
+    capturedClipRef,
     captureErrorCode,
     captureError,
     startCapture,
     finishCapture,
+    cancelActiveCapture,
     cancelCapture,
     discardCaptured,
     repeatCapture,

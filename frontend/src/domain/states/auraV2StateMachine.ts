@@ -35,9 +35,10 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_SESSION_FAILED"; readonly reason: string }
   | { readonly type: "DEFENSE_RETRY" }
   | { readonly type: "DEFENSE_QUESTION_SPEECH_STARTED" }
-  | { readonly type: "DEFENSE_QUESTION_SPEECH_ENDED" }
+  | { readonly type: "DEFENSE_QUESTION_SPEECH_ENDED"; readonly hasCapturedAnswer?: boolean }
   | { readonly type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE"; readonly reason: string }
   | { readonly type: "DEFENSE_CONTINUE_READING" }
+  | { readonly type: "DEFENSE_CAPTURE_REQUESTING" }
   | { readonly type: "DEFENSE_CAPTURE_STARTED" }
   | { readonly type: "DEFENSE_CAPTURE_PROCESSING" }
   | { readonly type: "DEFENSE_CAPTURE_COMPLETED" }
@@ -69,6 +70,7 @@ const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
   "PREPARING_DEFENSE",
   "DEFENSE_ACTIVE",
   "DEFENSE_READY_TO_LISTEN",
+  "DEFENSE_REQUESTING_PERMISSION",
   "DEFENSE_LISTENING",
   "DEFENSE_PROCESSING_AUDIO",
   "DEFENSE_ANSWER_CAPTURED",
@@ -83,6 +85,7 @@ export function deriveVisualStateForStage(
   switch (stage) {
     case "WELCOME_PREPARING_SPEECH":
     case "ANALYZING_DOCUMENT":
+    case "DEFENSE_REQUESTING_PERMISSION":
     case "DEFENSE_PROCESSING_AUDIO":
       return "analizando";
     case "WELCOME_SPEAKING":
@@ -248,12 +251,20 @@ function transitionDocumentStage(
     case "DEFENSE_RETRY":
       return current.stage === "DEFENSE_ERROR" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
     case "DEFENSE_QUESTION_SPEECH_STARTED":
-      return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
+      return current.stage === "DEFENSE_ACTIVE" ||
+        current.stage === "DEFENSE_READY_TO_LISTEN" ||
+        current.stage === "DEFENSE_ANSWER_CAPTURED"
         ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, true)
         : current;
     case "DEFENSE_QUESTION_SPEECH_ENDED":
       return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
-        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
+        ? buildSnapshot(
+            event.hasCapturedAnswer ? "DEFENSE_ANSWER_CAPTURED" : "DEFENSE_READY_TO_LISTEN",
+            true,
+            false,
+            null,
+            false,
+          )
         : current;
     case "DEFENSE_QUESTION_AUDIO_UNAVAILABLE":
       return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
@@ -263,8 +274,14 @@ function transitionDocumentStage(
       return current.stage === "DEFENSE_ACTIVE"
         ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
         : current;
-    case "DEFENSE_CAPTURE_STARTED":
+    case "DEFENSE_CAPTURE_REQUESTING":
       return current.stage === "DEFENSE_READY_TO_LISTEN" || current.stage === "DEFENSE_ANSWER_CAPTURED"
+        ? buildSnapshot("DEFENSE_REQUESTING_PERMISSION", true, false, null, false)
+        : current;
+    case "DEFENSE_CAPTURE_STARTED":
+      return current.stage === "DEFENSE_REQUESTING_PERMISSION" ||
+        current.stage === "DEFENSE_READY_TO_LISTEN" ||
+        current.stage === "DEFENSE_ANSWER_CAPTURED"
         ? buildSnapshot("DEFENSE_LISTENING", true, false, null, false)
         : current;
     case "DEFENSE_CAPTURE_PROCESSING":
@@ -276,13 +293,15 @@ function transitionDocumentStage(
         ? buildSnapshot("DEFENSE_ANSWER_CAPTURED", true, false, null, false)
         : current;
     case "DEFENSE_CAPTURE_CANCELLED":
-      return current.stage === "DEFENSE_LISTENING" ||
+      return current.stage === "DEFENSE_REQUESTING_PERMISSION" ||
+        current.stage === "DEFENSE_LISTENING" ||
         current.stage === "DEFENSE_PROCESSING_AUDIO" ||
         current.stage === "DEFENSE_ANSWER_CAPTURED"
         ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
         : current;
     case "DEFENSE_CAPTURE_FAILED":
-      return current.stage === "DEFENSE_READY_TO_LISTEN" ||
+      return current.stage === "DEFENSE_REQUESTING_PERMISSION" ||
+        current.stage === "DEFENSE_READY_TO_LISTEN" ||
         current.stage === "DEFENSE_LISTENING" ||
         current.stage === "DEFENSE_PROCESSING_AUDIO"
         ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, event.reason, false)

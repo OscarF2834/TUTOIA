@@ -136,6 +136,7 @@ export function AuraV2DefenseStage({
   const question = session.activeQuestion;
   const isCapturePhase =
     stage === "DEFENSE_READY_TO_LISTEN" ||
+    stage === "DEFENSE_REQUESTING_PERMISSION" ||
     stage === "DEFENSE_LISTENING" ||
     stage === "DEFENSE_PROCESSING_AUDIO" ||
     stage === "DEFENSE_ANSWER_CAPTURED";
@@ -216,7 +217,12 @@ export function AuraV2DefenseStage({
       <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
-          disabled={isSpeaking || stage === "DEFENSE_LISTENING" || stage === "DEFENSE_PROCESSING_AUDIO"}
+          disabled={
+            isSpeaking ||
+            stage === "DEFENSE_REQUESTING_PERMISSION" ||
+            stage === "DEFENSE_LISTENING" ||
+            stage === "DEFENSE_PROCESSING_AUDIO"
+          }
           onClick={onReplayQuestion}
           className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-900/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-45"
         >
