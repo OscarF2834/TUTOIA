@@ -1,4 +1,5 @@
 import type {
+  AuraV2DefenseSession,
   AuraV2ScriptId,
   AuraV2SseEvent,
   AuraV2SpeechPayload,
@@ -24,7 +25,10 @@ import type { IDefenseApi } from "@/domain/ports/defenseApiPort";
 import type { IFdcApiPort } from "@/domain/ports/fdcApiPort";
 import type { IValidationApi } from "@/domain/ports/validationApiPort";
 import {
+  requestV2CreateDefenseSession,
   requestV2FdcUploadStream,
+  requestV2GetDefenseSession,
+  requestV2SessionSpeechSynthesis,
   requestV2SpeechSynthesis,
 } from "@/infrastructure/api/auraV2ApiClient";
 import {
@@ -211,6 +215,22 @@ export class TutoiaApiFacade
     signal?: AbortSignal,
   ): Promise<void> {
     return requestV2FdcUploadStream(file, onEvent, signal);
+  }
+
+  createV2DefenseSession(
+    documentId: string,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<AuraV2DefenseSession> {
+    return requestV2CreateDefenseSession(documentId, idempotencyKey, signal);
+  }
+
+  getV2DefenseSession(sessionId: string, signal?: AbortSignal): Promise<AuraV2DefenseSession> {
+    return requestV2GetDefenseSession(sessionId, signal);
+  }
+
+  synthesizeV2SessionSpeech(sessionId: string, signal?: AbortSignal): Promise<AuraV2SpeechPayload> {
+    return requestV2SessionSpeechSynthesis(sessionId, signal);
   }
 }
 

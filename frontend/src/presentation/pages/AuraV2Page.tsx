@@ -1,5 +1,6 @@
 import { AuraV2AnalysisSummary } from "@/presentation/components/features/v2/AuraV2AnalysisSummary";
 import { AuraV2ControlDock } from "@/presentation/components/features/v2/AuraV2ControlDock";
+import { AuraV2DefenseStage } from "@/presentation/components/features/v2/AuraV2DefenseStage";
 import { AuraV2ReadyStage } from "@/presentation/components/features/v2/AuraV2ReadyStage";
 import { AuraV2Shell } from "@/presentation/components/features/v2/AuraV2Shell";
 import { AuraV2Sphere } from "@/presentation/components/features/v2/AuraV2Sphere";
@@ -17,9 +18,13 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
   const isAnalyzing = experience.stage === "ANALYZING_DOCUMENT";
   const isSummary = experience.stage === "DOCUMENT_SUMMARY";
   const isAwaitingConfirm = experience.stage === "AWAITING_READY_CONFIRM";
-  const isPreparingDefense = experience.stage === "PREPARING_DEFENSE";
-  const stageLabel = isPreparingDefense
-    ? "Listo para sustentar"
+  const isDefenseStage =
+    experience.stage === "PREPARING_DEFENSE" ||
+    experience.stage === "DEFENSE_ACTIVE" ||
+    experience.stage === "DEFENSE_READY_TO_LISTEN" ||
+    experience.stage === "DEFENSE_ERROR";
+  const stageLabel = isDefenseStage
+    ? "Etapa 5 · Sustentación oral"
     : isAwaitingConfirm
       ? "Etapa 4 · Confirmación"
       : isSummary
@@ -45,18 +50,35 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
               ? "Preparando voz"
               : isAnalyzing
                 ? "Analizando documento"
-                : undefined
+                : experience.stage === "PREPARING_DEFENSE" && !experience.isSummarySpeaking
+                  ? "Preparando sustentación"
+                  : undefined
           }
           statusSubtitleOverride={
             isPreparingVoice
               ? "Conectando con la voz de AURA"
               : isAnalyzing
                 ? "Espera un momento, te avisaré al terminar"
-                : undefined
+                : experience.stage === "DEFENSE_READY_TO_LISTEN"
+                  ? "Preparado para escuchar tu respuesta"
+                  : undefined
           }
         />
 
-        {isAwaitingConfirm || isPreparingDefense ? (
+        {isDefenseStage ? (
+          <AuraV2DefenseStage
+            stage={experience.stage}
+            session={experience.defenseSession}
+            documentResult={experience.analysisResult}
+            isSpeaking={experience.isSummarySpeaking}
+            lastNotice={experience.lastNotice}
+            onCancelPreparing={experience.handleCancelDefense}
+            onRetryStart={experience.handleRetryDefense}
+            onReplayQuestion={experience.handleReplayDefenseQuestion}
+            onNewDocument={experience.handleClearFile}
+            onBackToWelcome={experience.handleBackToWelcome}
+          />
+        ) : isAwaitingConfirm ? (
           <AuraV2ReadyStage
             stage={experience.stage}
             result={experience.analysisResult}
@@ -110,7 +132,7 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
           <AuraV2ControlDock
             isMuted={experience.isMuted}
             isSpeaking={isSpeakingNow}
-            isPreparing={isPreparingVoice || isAnalyzing || isPreparingDefense}
+            isPreparing={isPreparingVoice || isAnalyzing || experience.stage === "PREPARING_DEFENSE"}
             voiceStatus={experience.voiceStatus}
             onToggleMute={experience.handleToggleMute}
             onReplay={experience.handleReplay}

@@ -117,6 +117,46 @@ export class AuraV2VoiceController {
     }
   }
 
+  async playSessionSpeech(
+    sessionId: string,
+    fallbackText: string,
+    callbacks: AuraV2PlayCallbacks,
+  ): Promise<AuraV2PlayOutcome> {
+    if (this.disposed) return "cancelled";
+    this.stop(callbacks.onTelemetry);
+    const runId = ++this.activeRunId;
+    const isStale = () => this.disposed || runId !== this.activeRunId;
+
+    const unlocked = await this.ensureAudioContextRunning();
+    if (isStale()) return "cancelled";
+    if (!unlocked) return "blocked";
+
+    const controller = new AbortController();
+    this.activeAbort = controller;
+    try {
+      const payload = await this.api.synthesizeV2SessionSpeech(sessionId, controller.signal);
+      if (this.activeAbort === controller) this.activeAbort = null;
+      if (!payload || isStale()) return "cancelled";
+      if (!this.audioCtx || this.audioCtx.state !== "running") return "blocked";
+      await this.engine.playDecodedBlob(this.audioCtx, payload, this.muted, isStale, callbacks);
+      return isStale() ? "cancelled" : "tts";
+    } catch (error) {
+      if (this.activeAbort === controller) this.activeAbort = null;
+      if (isStale()) return "cancelled";
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      const reasonText = error instanceof Error ? error.message : "Proveedor de voz no disponible";
+      console.warn(`[AURA V2 TTS] Respaldo Web Speech activado para sesión ${sessionId}: ${reasonText}`);
+      const spokeLocally = await this.engine.playBrowserSpeech(
+        fallbackText,
+        this.muted,
+        isStale,
+        callbacks,
+      );
+      if (isStale()) return "cancelled";
+      return spokeLocally ? "browser" : "failed";
+    }
+  }
+
   stop(onTelemetry?: (t: AuraV2AudioTelemetry) => void): void {
     this.activeRunId += 1;
     if (this.activeAbort) {

@@ -203,6 +203,38 @@ def test_v2_rejects_invalid_documents_and_isolates_v1_sessions(tmp_path: Path) -
     v2_get_v1 = client.get(f"/api/v2/aura/sessions/{v1_data['session_id']}")
     assert v2_get_v1.status_code == 404
 
+    # TTS V2 autorizado por session_id rechaza sesión V1 y sesiones inexistentes (404).
+    assert client.post(f"/api/v2/aura/sessions/{v1_data['session_id']}/speech").status_code == 404
+    assert client.post(f"/api/v2/aura/sessions/{uuid4()}/speech").status_code == 404
+
+
+def test_v2_session_speech_synthesizes_db_active_question_and_handles_provider_error(
+    tmp_path: Path,
+) -> None:
+    client, container, _analyzer, _planner = _make_v2_test_env(tmp_path)
+    doc_id = _seed_fdc_document(container, FdcType.FDC_125)
+    created = client.post("/api/v2/aura/sessions", json={"document_id": doc_id}).json()
+    session_id = created["session_id"]
+
+    speech_resp = client.post(f"/api/v2/aura/sessions/{session_id}/speech")
+    assert speech_resp.status_code == 200
+    assert speech_resp.headers["x-tutoia-v2-script-id"] == "SESSION_Q1"
+    assert speech_resp.headers["x-tutoia-tts-model"]
+    assert speech_resp.headers["cache-control"] == "no-store"
+    assert len(speech_resp.content) > 0
+
+    # Fallo del proveedor TTS debe devolver 502 con cabecera de respaldo Web Speech.
+    from app.domain.exceptions.fdc_exceptions import AiProviderUnavailableError
+
+    class _FailingTts:
+        def synthesize(self, _text: str):
+            raise AiProviderUnavailableError("edge down")
+
+    container.v2_tts_adapter = _FailingTts()
+    fail_resp = client.post(f"/api/v2/aura/sessions/{session_id}/speech")
+    assert fail_resp.status_code == 502
+    assert fail_resp.headers.get("x-tutoia-speech-fallback") == "browser_speech_synthesis"
+
 
 def test_incremental_migration_adds_v2_columns_to_legacy_sqlite(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy.db"

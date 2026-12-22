@@ -8,6 +8,7 @@ import {
   useAuraV2Analysis,
 } from "@/presentation/hooks/useAuraV2Analysis";
 import { useAuraV2Confirmation } from "@/presentation/hooks/useAuraV2Confirmation";
+import { useAuraV2DefenseSession } from "@/presentation/hooks/useAuraV2DefenseSession";
 import { useAuraV2DocumentSelection } from "@/presentation/hooks/useAuraV2DocumentSelection";
 import { useAuraV2VoicePlayback } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
@@ -32,9 +33,11 @@ export function useAuraV2Experience() {
   const confirmPromptRunIdRef = useRef(0);
 
   const voice = useAuraV2VoicePlayback();
-  const { playScript, stopSpeech, markAudioUnavailable, toggleMute } = voice;
+  const { playScript, playSessionSpeech, stopSpeech, markAudioUnavailable, toggleMute } = voice;
   const playReadyPromptRef = useRef<(doc: FdcDocumentResult | null) => Promise<void>>(async () => {});
   const confirmRef = useRef<ReturnType<typeof useAuraV2Confirmation> | null>(null);
+  const startDefenseRef = useRef<(docId: string) => Promise<void>>(async () => {});
+  const completedDocIdRef = useRef<string | null>(null);
 
   const invalidateConfirmVoice = useCallback(() => {
     confirmPromptRunIdRef.current += 1;
@@ -48,6 +51,17 @@ export function useAuraV2Experience() {
       stopSpeech();
       confirmRef.current?.stopListening("paused");
       dispatch({ type: eventType });
+      if (eventType === "CONFIRM_READY") {
+        const docId = completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null;
+        if (docId) {
+          void startDefenseRef.current(docId);
+        } else {
+          dispatch({
+            type: "DEFENSE_SESSION_FAILED",
+            reason: "No se encontró el identificador del documento analizado. Vuelve a cargar el F-DC-125.",
+          });
+        }
+      }
     },
     [invalidateConfirmVoice, stopSpeech],
   );
@@ -148,6 +162,21 @@ export function useAuraV2Experience() {
   metadataStatusRef.current = analysis.metadataStatus;
   const analysisResultRef = useRef(analysis.analysisResult);
   analysisResultRef.current = analysis.analysisResult;
+  completedDocIdRef.current = analysis.completedDocId;
+
+  const defense = useAuraV2DefenseSession({
+    playScript,
+    playSessionSpeech,
+    stopSpeech,
+    onIntroStarted: () => dispatch({ type: "DEFENSE_INTRO_STARTED" }),
+    onIntroEnded: () => dispatch({ type: "DEFENSE_INTRO_ENDED" }),
+    onSessionReady: () => dispatch({ type: "DEFENSE_SESSION_READY" }),
+    onSessionFailed: (reason) => dispatch({ type: "DEFENSE_SESSION_FAILED", reason }),
+    onQuestionSpeechStarted: () => dispatch({ type: "DEFENSE_QUESTION_SPEECH_STARTED" }),
+    onQuestionSpeechEnded: () => dispatch({ type: "DEFENSE_QUESTION_SPEECH_ENDED" }),
+  });
+  startDefenseRef.current = defense.startDefense;
+  const { resetDefense, cancelDefense, replayActiveQuestion } = defense;
 
   playReadyPromptRef.current = async (doc: FdcDocumentResult | null) => {
     const runId = ++confirmPromptRunIdRef.current;
@@ -197,8 +226,9 @@ export function useAuraV2Experience() {
     invalidateConfirmVoice();
     stopSpeech();
     resetConfirmation();
+    resetDefense();
     resetAnalysis();
-  }, [invalidateConfirmVoice, resetAnalysis, resetConfirmation, stopSpeech]);
+  }, [invalidateConfirmVoice, resetAnalysis, resetConfirmation, resetDefense, stopSpeech]);
 
   const handleClearFile = useCallback(() => {
     resetStageResources();
@@ -228,6 +258,7 @@ export function useAuraV2Experience() {
     analysisResult: analysis.analysisResult,
     completedDocId: analysis.completedDocId,
     metadataStatus: analysis.metadataStatus,
+    defenseSession: defense.defenseSession,
     readySpeechParams,
     confirmMicStatus: confirmation.micStatus,
     confirmMicSupported: confirmation.isSupported,
@@ -235,8 +266,11 @@ export function useAuraV2Experience() {
     handleToggleMute: toggleMute,
     handleReplay: () => {
       if (snapshot.stage === "ANALYZING_DOCUMENT" || snapshot.stage === "PREPARING_DEFENSE") return;
-      if (snapshot.stage === "AWAITING_READY_CONFIRM") void playReadyPromptRef.current(analysis.analysisResult);
-      else if (snapshot.stage === "DOCUMENT_SUMMARY") {
+      if (snapshot.stage === "DEFENSE_ACTIVE" || snapshot.stage === "DEFENSE_READY_TO_LISTEN") {
+        replayActiveQuestion();
+      } else if (snapshot.stage === "AWAITING_READY_CONFIRM") {
+        void playReadyPromptRef.current(analysis.analysisResult);
+      } else if (snapshot.stage === "DOCUMENT_SUMMARY") {
         const speech = buildCompletedSpeechRequest(analysis.analysisResult);
         void playContextScript(speech.scriptId, speech.params, true, analysis.analysisResult);
       } else if (snapshot.isDocumentStage) void playContextScript("REQUEST_FDC_125", {}, false);
@@ -247,6 +281,7 @@ export function useAuraV2Experience() {
       invalidateConfirmVoice();
       stopSpeech();
       resetConfirmation();
+      resetDefense();
       dispatch({ type: "CONTINUE" });
       void playContextScript("REQUEST_FDC_125", {}, false);
     },
@@ -259,6 +294,14 @@ export function useAuraV2Experience() {
     handleNeedMoreTime: () => settleConfirmation("REQUEST_MORE_TIME"),
     handleStartConfirmMic: startConfirmListeningSafe,
     handleStopConfirmMic: () => stopListening("paused"),
+    handleCancelDefense: cancelDefense,
+    handleRetryDefense: () => {
+      const docId = completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null;
+      if (!docId) return;
+      dispatch({ type: "DEFENSE_RETRY" });
+      void startDefenseRef.current(docId);
+    },
+    handleReplayDefenseQuestion: replayActiveQuestion,
     handleBackToWelcome,
   };
 }

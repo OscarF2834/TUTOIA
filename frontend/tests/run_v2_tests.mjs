@@ -109,6 +109,22 @@ async function runStateMachineTests() {
   assert.ok(s.lastNotice && s.lastNotice.includes("No logré confirmar"));
   s = sm.transitionAuraV2State(s, { type: "CONFIRM_READY" });
   assert.equal(s.stage, "PREPARING_DEFENSE");
+  assert.equal(s.visualState, "analizando");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_INTRO_STARTED" });
+  assert.equal(s.visualState, "hablando");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_INTRO_ENDED" });
+  assert.equal(s.visualState, "analizando");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_SESSION_FAILED", reason: "error red" });
+  assert.equal(s.stage, "DEFENSE_ERROR");
+  assert.equal(s.visualState, "bienvenida");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_RETRY" });
+  assert.equal(s.stage, "PREPARING_DEFENSE");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_SESSION_READY" });
+  assert.equal(s.stage, "DEFENSE_ACTIVE");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_STARTED" });
+  assert.equal(s.visualState, "hablando");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_ENDED" });
+  assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
   assert.equal(s.visualState, "bienvenida");
 
   // Remove document -> AWAITING_DOCUMENT
@@ -402,6 +418,15 @@ async function runVoiceControllerTests() {
         });
       });
     },
+    async synthesizeV2SessionSpeech() {
+      return {
+        blob: { arrayBuffer: async () => new ArrayBuffer(8) },
+        scriptId: "SESSION_Q1",
+        modelUsed: "edge-tts:es-CO-SalomeNeural",
+        fallbackReason: null,
+        speechFallbackHint: null,
+      };
+    },
   };
 
   const c1 = new AuraV2VoiceController(fakeApi);
@@ -419,6 +444,9 @@ async function runVoiceControllerTests() {
   let startedStatus = null;
   const failingApi = {
     async synthesizeV2Speech() {
+      throw new Error("502");
+    },
+    async synthesizeV2SessionSpeech() {
       throw new Error("502");
     },
   };
@@ -450,7 +478,21 @@ async function runVoiceControllerTests() {
   assert.equal(abortedCalls, 1);
   assert.equal(closedCount, 1);
 
-  console.log("[PASS] AuraV2VoiceController: dedup, autoplay, fallback, abort y dispose idempotente");
+  const rSessionTts = await c1.playSessionSpeech("sess-1", "Pregunta 1", {
+    onTelemetry() {},
+    onPlaybackStart() {},
+  });
+  assert.equal(rSessionTts, "tts");
+
+  const rSessionFallback = await c3.playSessionSpeech(
+    "sess-1",
+    "¿Qué problemática central abordaste en tu F-DC-125?",
+    { onTelemetry() {}, onPlaybackStart() {} },
+  );
+  assert.equal(rSessionFallback, "browser");
+  assert.ok(spokenTexts.some((t) => t.includes("problemática central")));
+
+  console.log("[PASS] AuraV2VoiceController: dedup, autoplay, fallback, session TTS, abort y dispose");
 }
 
 try {

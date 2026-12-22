@@ -1,7 +1,7 @@
 """Router HTTP independiente para sesiones de sustentación de TutoIA V2."""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Response, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 
 from app.application.dto.aura_v2_session_dtos import CreateV2DefenseSessionCommand
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
@@ -13,6 +13,15 @@ from app.presentation.api.v2.schemas.aura_v2_session_http_schemas import (
 )
 
 router = APIRouter(prefix="/aura/sessions", tags=["AURA V2 Sustentación"])
+
+
+def _extract_client_key(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
 
 
 @router.post(
@@ -54,3 +63,33 @@ def get_v2_defense_session(
 ) -> V2DefenseSessionResponseSchema:
     """Recupera una sesión V2 activa o completada sin exponer preguntas futuras."""
     return V2DefenseSessionResponseSchema.from_view(facade.get_session(session_id))
+
+
+@router.post(
+    "/{session_id}/speech",
+    status_code=status.HTTP_200_OK,
+    responses={200: {"content": {"audio/mpeg": {}}}},
+)
+async def synthesize_v2_session_speech(
+    session_id: UUID,
+    request: Request,
+    facade: AuraV2SessionFacade = Depends(get_aura_v2_session_facade),
+) -> Response:
+    """Sintetiza únicamente la pregunta activa persistida en BD para una sesión V2."""
+    result = await facade.synthesize_active_question_async(
+        session_id=session_id,
+        client_key=_extract_client_key(request),
+    )
+    headers = {
+        "X-Tutoia-V2-Script-Id": result.script_id,
+        "X-Tutoia-Tts-Model": result.model_used,
+        "X-Tutoia-Tts-Latency-Ms": str(result.latency_ms),
+        "Cache-Control": "no-store",
+        "Access-Control-Expose-Headers": (
+            "X-Tutoia-V2-Script-Id, X-Tutoia-Tts-Model, "
+            "X-Tutoia-Tts-Fallback-Reason, X-Tutoia-Tts-Latency-Ms"
+        ),
+    }
+    if result.fallback_reason:
+        headers["X-Tutoia-Tts-Fallback-Reason"] = result.fallback_reason
+    return Response(content=result.audio_bytes, media_type=result.mime_type, headers=headers)

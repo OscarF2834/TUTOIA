@@ -168,6 +168,7 @@ export async function runExperienceIntegrationTests() {
         if (!ref.current) {
           ref.current = {
             playScript: (scriptId, params, opts) => globalThis.__PLAY_SCRIPT__(scriptId, params, opts),
+            playSessionSpeech: (sid, text, hooks) => globalThis.__PLAY_SESSION_SPEECH__(sid, text, hooks),
             stopSpeech: () => {},
             markAudioUnavailable: () => {},
             toggleMute: () => {},
@@ -218,6 +219,17 @@ export async function runExperienceIntegrationTests() {
       `,
     );
 
+    const apiStubPath = path.join(tempDir, "api-stub.mjs");
+    fs.writeFileSync(
+      apiStubPath,
+      `
+      export const tutoiaApi = {
+        createV2DefenseSession: (docId, key, signal) => globalThis.__CREATE_V2_SESSION__(docId, key, signal),
+        getV2DefenseSession: (sid, signal) => globalThis.__GET_V2_SESSION__(sid, signal),
+      };
+      `,
+    );
+
     const outfile = path.join(tempDir, "useAuraV2Experience.mjs");
     await esbuild.build({
       entryPoints: [path.join(srcRoot, "presentation/hooks/useAuraV2Experience.ts")],
@@ -230,6 +242,7 @@ export async function runExperienceIntegrationTests() {
         react: reactStubPath,
         "@/presentation/hooks/useAuraV2VoicePlayback": voiceStubPath,
         "@/presentation/hooks/useAuraV2Analysis": analysisStubPath,
+        "@/infrastructure/api/TutoiaApiFacade": apiStubPath,
       },
       plugins: [
         {
@@ -238,12 +251,56 @@ export async function runExperienceIntegrationTests() {
             build.onResolve({ filter: /^react$/ }, () => ({ path: reactStubPath }));
             build.onResolve({ filter: /useAuraV2VoicePlayback/ }, () => ({ path: voiceStubPath }));
             build.onResolve({ filter: /useAuraV2Analysis/ }, () => ({ path: analysisStubPath }));
+            build.onResolve({ filter: /TutoiaApiFacade/ }, () => ({ path: apiStubPath }));
           },
         },
       ],
     });
 
     const { useAuraV2Experience } = await import(pathToFileURL(outfile).href);
+    const sessionCalls = [];
+    const sessionSpeechCalls = [];
+    let failNextSessionCreate = true;
+    globalThis.__CREATE_V2_SESSION__ = async (docId, key) => {
+      sessionCalls.push({ docId, key });
+      if (failNextSessionCreate) {
+        failNextSessionCreate = false;
+        throw new Error("fallo temporal de red");
+      }
+      return {
+        sessionId: "33333333-3333-4333-8333-333333333333",
+        documentId: docId,
+        experienceVersion: "v2",
+        juryProfile: "ESTANDAR_UTS",
+        state: "AURA_SPEAKING",
+        currentQuestionIndex: 0,
+        totalQuestions: 3,
+        maxFollowUpsPerQuestion: 1,
+        activeQuestion: {
+          index: 0,
+          thematicAxis: "PROBLEMA_Y_FUNDAMENTACION",
+          questionText: "¿Qué problemática real abordaste en tu F-DC-125?",
+          sourceSection: "Planteamiento del problema · F-DC-125",
+          isFollowUp: false,
+        },
+        evaluationCriteria: [],
+        customVocabulary: [],
+        idempotentReused: false,
+        aiFallbackUsed: true,
+        planningModelUsed: "heuristic-v2-local",
+        createdAt: "2026-12-22T00:00:00Z",
+        completedAt: null,
+      };
+    };
+    globalThis.__GET_V2_SESSION__ = async () => {
+      throw new Error("no poll expected");
+    };
+    globalThis.__PLAY_SESSION_SPEECH__ = async (sid, text, hooks) => {
+      sessionSpeechCalls.push({ sid, text });
+      hooks?.onStarted?.();
+      hooks?.onFinished?.("tts");
+      return "tts";
+    };
     globalThis.__PLAY_SCRIPT__ = async (scriptId, _params, opts) => {
       speechCalls.push(scriptId);
       return playBehavior(scriptId, opts);
@@ -326,12 +383,34 @@ export async function runExperienceIntegrationTests() {
     h.render();
     assert.equal(h.current.confirmMicStatus, "error");
 
+    const micBeforeConfirm = micStartCount;
+    playBehavior = async () => "tts";
     h.current.handleConfirmReady();
+    await new Promise((r) => setTimeout(r, 25));
     h.render();
-    assert.equal(h.current.stage, "PREPARING_DEFENSE");
+    assert.equal(h.current.stage, "DEFENSE_ERROR", "Fallo al crear sesión debe mostrar DEFENSE_ERROR");
+    assert.equal(sessionCalls.length, 1);
+
+    // Reintentar usa EXACTAMENTE la misma Idempotency-Key y completa Pregunta 1 sin activar mic.
+    h.current.handleRetryDefense();
+    await new Promise((r) => setTimeout(r, 25));
+    h.render();
+    assert.equal(sessionCalls.length, 2);
+    assert.equal(sessionCalls[0].key, sessionCalls[1].key, "Reintento debe conservar la misma Idempotency-Key");
+    assert.equal(h.current.stage, "DEFENSE_READY_TO_LISTEN");
+    assert.equal(h.current.defenseSession.activeQuestion.index, 0);
+    assert.equal(sessionSpeechCalls.length, 1);
+    assert.equal(micStartCount, micBeforeConfirm, "No debe activar micrófono automáticamente tras Pregunta 1");
+
+    // Repetir pregunta NO crea otra sesión.
+    h.current.handleReplay();
+    await new Promise((r) => setTimeout(r, 15));
+    h.render();
+    assert.equal(sessionCalls.length, 2);
+    assert.equal(sessionSpeechCalls.length, 2);
     h.unmount();
 
-    console.log("[PASS] useAuraV2Experience integración: bienvenida única, confirmación sin audio, exclusión voz/mic, errores mic");
+    console.log("[PASS] useAuraV2Experience integración: bienvenida única, confirmación, inicio real 5.2, idempotencia y replay");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

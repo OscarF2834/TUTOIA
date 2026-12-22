@@ -1,7 +1,8 @@
 import type {
+  AuraV2DefenseSession,
   AuraV2ScriptId,
-  AuraV2SseEvent,
   AuraV2SpeechPayload,
+  AuraV2SseEvent,
 } from "@/domain/models/auraV2";
 
 export interface IAuraV2ApiPort {
@@ -16,4 +17,20 @@ export interface IAuraV2ApiPort {
     onEvent: (event: AuraV2SseEvent) => void,
     signal?: AbortSignal,
   ): Promise<void>;
+
+  createV2DefenseSession(
+    documentId: string,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<AuraV2DefenseSession>;
+
+  getV2DefenseSession(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<AuraV2DefenseSession>;
+
+  synthesizeV2SessionSpeech(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<AuraV2SpeechPayload>;
 }

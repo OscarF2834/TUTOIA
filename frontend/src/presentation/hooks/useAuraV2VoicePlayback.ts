@@ -81,6 +81,34 @@ export function useAuraV2VoicePlayback() {
     [getController],
   );
 
+  const playSessionSpeech = useCallback(
+    async (
+      sessionId: string,
+      fallbackText: string,
+      hooks?: PlayScriptHooks,
+    ) => {
+      const controller = getController();
+      const outcome = await controller.playSessionSpeech(sessionId, fallbackText, {
+        onTelemetry: (frame) => {
+          telemetryRef.current = frame;
+        },
+        onPlaybackStart: (status) => {
+          if (!mountedRef.current) return;
+          setVoiceStatus(status);
+          hooks?.onStarted?.();
+        },
+      });
+      if (!mountedRef.current) return "cancelled" as const;
+      if (outcome === "failed") {
+        hooks?.onFailed?.();
+      } else {
+        hooks?.onFinished?.(outcome);
+      }
+      return outcome;
+    },
+    [getController],
+  );
+
   const markAudioUnavailable = useCallback(() => {
     setVoiceStatus({
       engine: "text-only",
@@ -116,6 +144,7 @@ export function useAuraV2VoicePlayback() {
     isSpeakingDocumentPrompt,
     telemetryRef,
     playScript,
+    playSessionSpeech,
     stopSpeech,
     toggleMute,
     markAudioUnavailable,

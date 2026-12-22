@@ -1,0 +1,174 @@
+import { AlertTriangle, BookOpen, Loader2, Mic, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
+import type { AuraV2DefenseSession, AuraV2Stage } from "@/domain/models/auraV2";
+import type { FdcDocumentResult } from "@/domain/models/fdc";
+
+export interface AuraV2DefenseStageProps {
+  stage: AuraV2Stage;
+  session: AuraV2DefenseSession | null;
+  documentResult: FdcDocumentResult | null;
+  isSpeaking: boolean;
+  lastNotice: string | null;
+  onCancelPreparing: () => void;
+  onRetryStart: () => void;
+  onReplayQuestion: () => void;
+  onNewDocument: () => void;
+  onBackToWelcome: () => void;
+}
+
+export function AuraV2DefenseStage({
+  stage,
+  session,
+  documentResult,
+  isSpeaking,
+  lastNotice,
+  onCancelPreparing,
+  onRetryStart,
+  onReplayQuestion,
+  onNewDocument,
+  onBackToWelcome,
+}: AuraV2DefenseStageProps) {
+  const projectTitle = documentResult?.project.title?.trim() ?? "Tu proyecto F-DC-125";
+
+  if (stage === "PREPARING_DEFENSE") {
+    return (
+      <section
+        aria-label="Preparando sustentación oral"
+        className="mx-auto flex w-full max-w-2xl flex-col items-center gap-4 text-center"
+      >
+        <div className="w-full rounded-2xl border border-cyan-400/25 bg-slate-900/60 px-6 py-5 backdrop-blur-md">
+          <div className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[0.2em] text-cyan-300/90">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>Preparando sustentación</span>
+          </div>
+          <h2 className="mt-2 text-base font-medium text-slate-100 md:text-lg">{projectTitle}</h2>
+          <p className="mt-2 text-xs leading-relaxed text-slate-300/90 md:text-sm">
+            AURA está formulando las preguntas principales de tu sustentación oral.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onCancelPreparing}
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-950/70 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-rose-400/60 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Cancelar inicio</span>
+        </button>
+      </section>
+    );
+  }
+
+  if (stage === "DEFENSE_ERROR" || !session?.activeQuestion) {
+    return (
+      <section
+        aria-label="Error al iniciar la sustentación"
+        className="mx-auto flex w-full max-w-2xl flex-col items-center gap-4 text-center"
+      >
+        <div className="w-full rounded-2xl border border-amber-400/35 bg-amber-950/25 px-6 py-5 backdrop-blur-md">
+          <div className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-amber-300">
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+            <span>No fue posible iniciar la sustentación</span>
+          </div>
+          <p className="mt-2 text-sm text-amber-100/95">
+            {lastNotice ?? "Ocurrió un inconveniente al preparar tu sesión. Puedes reintentar sin perder tu análisis."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={onRetryStart}
+            className="inline-flex items-center gap-2 rounded-full border border-cyan-300/50 bg-cyan-500/20 px-5 py-2.5 text-sm font-medium text-cyan-50 transition hover:bg-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <span>Reintentar inicio</span>
+          </button>
+          <button
+            type="button"
+            onClick={onNewDocument}
+            className="inline-flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/60 px-4 py-2 text-xs text-slate-200 transition hover:border-slate-400"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Cargar otro documento</span>
+          </button>
+          <button
+            type="button"
+            onClick={onBackToWelcome}
+            className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs text-slate-400 transition hover:text-slate-200"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Volver a la bienvenida</span>
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const question = session.activeQuestion;
+  const isReadyToListen = stage === "DEFENSE_READY_TO_LISTEN";
+
+  return (
+    <section
+      aria-label={`Pregunta ${question.index + 1} de ${session.totalQuestions}`}
+      className="mx-auto flex w-full max-w-2xl flex-col items-center gap-4 text-center"
+    >
+      <div className="w-full rounded-2xl border border-cyan-400/25 bg-slate-900/60 px-6 py-5 backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+          <span className="inline-flex items-center rounded-full border border-cyan-400/40 bg-cyan-500/15 px-3 py-1 font-medium text-cyan-100">
+            Pregunta {question.index + 1} de {session.totalQuestions}
+          </span>
+          {question.sourceSection && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/60 px-3 py-1 text-slate-300">
+              <BookOpen className="h-3 w-3 text-cyan-300" aria-hidden="true" />
+              <span>{question.sourceSection}</span>
+            </span>
+          )}
+        </div>
+
+        <p className="mt-4 text-sm leading-relaxed text-slate-100 md:text-base">
+          {question.questionText}
+        </p>
+
+        <div className="mt-4 flex justify-center">
+          {isReadyToListen ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-1 text-xs text-emerald-200">
+              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Preparado para escuchar tu respuesta</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-1 text-xs text-cyan-200">
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>AURA está formulando la pregunta…</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          disabled={isSpeaking}
+          onClick={onReplayQuestion}
+          className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-900/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Repetir pregunta</span>
+        </button>
+        <button
+          type="button"
+          onClick={onNewDocument}
+          className="text-xs text-slate-400 transition hover:text-slate-200"
+        >
+          Cargar otro documento
+        </button>
+        <button
+          type="button"
+          onClick={onBackToWelcome}
+          className="text-xs text-slate-400 transition hover:text-slate-200"
+        >
+          Volver a la bienvenida
+        </button>
+      </div>
+    </section>
+  );
+}

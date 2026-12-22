@@ -41,7 +41,43 @@ export type AuraV2Stage =
   | "ANALYZING_DOCUMENT"
   | "DOCUMENT_SUMMARY"
   | "AWAITING_READY_CONFIRM"
-  | "PREPARING_DEFENSE";
+  | "PREPARING_DEFENSE"
+  | "DEFENSE_ACTIVE"
+  | "DEFENSE_READY_TO_LISTEN"
+  | "DEFENSE_ERROR";
+
+export interface AuraV2ActiveQuestion {
+  readonly index: number;
+  readonly thematicAxis: string;
+  readonly questionText: string;
+  readonly sourceSection: string;
+  readonly isFollowUp: boolean;
+}
+
+export interface AuraV2EvaluationCriterion {
+  readonly code: string;
+  readonly label: string;
+  readonly weight: number;
+}
+
+export interface AuraV2DefenseSession {
+  readonly sessionId: string;
+  readonly documentId: string;
+  readonly experienceVersion: string;
+  readonly juryProfile: string;
+  readonly state: string;
+  readonly currentQuestionIndex: number;
+  readonly totalQuestions: number;
+  readonly maxFollowUpsPerQuestion: number;
+  readonly activeQuestion: AuraV2ActiveQuestion | null;
+  readonly evaluationCriteria: readonly AuraV2EvaluationCriterion[];
+  readonly customVocabulary: readonly string[];
+  readonly idempotentReused: boolean;
+  readonly aiFallbackUsed: boolean;
+  readonly planningModelUsed: string;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}
 
 export type ReadyMicStatus =
   | "idle"

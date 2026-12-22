@@ -29,6 +29,13 @@ export type AuraV2MachineEvent =
   | { readonly type: "CONFIRM_READY" }
   | { readonly type: "REQUEST_MORE_TIME" }
   | { readonly type: "CONFIRM_AMBIGUOUS" }
+  | { readonly type: "DEFENSE_INTRO_STARTED" }
+  | { readonly type: "DEFENSE_INTRO_ENDED" }
+  | { readonly type: "DEFENSE_SESSION_READY" }
+  | { readonly type: "DEFENSE_SESSION_FAILED"; readonly reason: string }
+  | { readonly type: "DEFENSE_RETRY" }
+  | { readonly type: "DEFENSE_QUESTION_SPEECH_STARTED" }
+  | { readonly type: "DEFENSE_QUESTION_SPEECH_ENDED" }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export interface AuraV2MachineSnapshot {
@@ -53,6 +60,9 @@ const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
   "DOCUMENT_SUMMARY",
   "AWAITING_READY_CONFIRM",
   "PREPARING_DEFENSE",
+  "DEFENSE_ACTIVE",
+  "DEFENSE_READY_TO_LISTEN",
+  "DEFENSE_ERROR",
 ]);
 
 export function deriveVisualStateForStage(
@@ -68,11 +78,15 @@ export function deriveVisualStateForStage(
     case "REQUESTING_DOCUMENT":
       return "hablando";
     case "DOCUMENT_SUMMARY":
+    case "DEFENSE_ACTIVE":
       return isSummarySpeaking ? "hablando" : "bienvenida";
     case "AWAITING_READY_CONFIRM":
       if (isSummarySpeaking) return "hablando";
       return isConfirmListening ? "escuchando" : "bienvenida";
     case "PREPARING_DEFENSE":
+      return isSummarySpeaking ? "hablando" : "analizando";
+    case "DEFENSE_READY_TO_LISTEN":
+    case "DEFENSE_ERROR":
       return "bienvenida";
     default:
       return "bienvenida";
@@ -205,6 +219,24 @@ function transitionDocumentStage(
       return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, current.lastNotice, false, false) : current;
     case "CONFIRM_READY":
       return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
+    case "DEFENSE_INTRO_STARTED":
+      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("PREPARING_DEFENSE", true, false, null, true) : current;
+    case "DEFENSE_INTRO_ENDED":
+      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("PREPARING_DEFENSE", true, false, null, false) : current;
+    case "DEFENSE_SESSION_READY":
+      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, false) : current;
+    case "DEFENSE_SESSION_FAILED":
+      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("DEFENSE_ERROR", true, false, event.reason) : current;
+    case "DEFENSE_RETRY":
+      return current.stage === "DEFENSE_ERROR" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
+    case "DEFENSE_QUESTION_SPEECH_STARTED":
+      return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
+        ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, true)
+        : current;
+    case "DEFENSE_QUESTION_SPEECH_ENDED":
+      return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
+        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
+        : current;
     case "REQUEST_MORE_TIME":
       return current.stage === "AWAITING_READY_CONFIRM"
         ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, "Sin problema, tómate un momento. Cuando estés listo, pulsa «Estoy listo».")

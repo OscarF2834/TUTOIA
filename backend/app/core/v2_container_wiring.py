@@ -11,6 +11,9 @@ from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
 from app.application.observers.event_bus import InMemoryEventBus
 from app.application.use_cases.create_v2_defense_session import CreateV2DefenseSessionUseCase
 from app.application.use_cases.get_v2_defense_session import GetV2DefenseSessionUseCase
+from app.application.use_cases.synthesize_v2_session_speech import (
+    SynthesizeV2SessionSpeechUseCase,
+)
 from app.application.use_cases.synthesize_v2_speech import (
     MAX_SYNTHESIZED_AUDIO_BYTES,
     SynthesizeV2SpeechUseCase,
@@ -184,6 +187,8 @@ def build_aura_v2_session_facade(
     *,
     rubric_provider: RubricProviderPort,
     planner_port: V2SessionPlannerPort,
+    tts_port: SpeechTtsPort,
+    rate_limiter: V2RateLimiterPort,
     event_bus: InMemoryEventBus,
     default_max_follow_ups: int,
     preparing_ttl_seconds: float = 60.0,
@@ -209,5 +214,11 @@ def build_aura_v2_session_facade(
         get_uc=GetV2DefenseSessionUseCase(
             defense_repo=defense_repo,
             rubric_provider=rubric_provider,
+        ),
+        speech_uc=SynthesizeV2SessionSpeechUseCase(
+            defense_repo=defense_repo,
+            tts_port=tts_port,
+            rate_limiter=rate_limiter,
+            text_normalizer=normalize_v2_speech_text,
         ),
     )
