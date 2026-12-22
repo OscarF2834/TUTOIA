@@ -1,50 +1,27 @@
 """Ensamblaje de dependencias aislado para TutoIA V2 con política de costo adicional cero."""
-from collections.abc import Callable
-from datetime import datetime, timezone
 import math
-from uuid import UUID
-
-from sqlalchemy.orm import Session, sessionmaker
 
 from app.application.facades.aura_v2_facade import AuraV2Facade
-from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
-from app.application.observers.event_bus import InMemoryEventBus
-from app.application.use_cases.create_v2_defense_session import CreateV2DefenseSessionUseCase
-from app.application.use_cases.get_v2_defense_session import GetV2DefenseSessionUseCase
-from app.application.use_cases.synthesize_v2_session_speech import (
-    SynthesizeV2SessionSpeechUseCase,
-)
 from app.application.use_cases.synthesize_v2_speech import (
     MAX_SYNTHESIZED_AUDIO_BYTES,
     SynthesizeV2SpeechUseCase,
 )
-from app.application.use_cases.transcribe_v2_answer import TranscribeV2AnswerUseCase
 from app.core.settings import Settings
-from app.domain.ports.aura_v2_ports import V2RateLimiterPort, V2SessionPlannerPort
-from app.domain.ports.defense_ai_ports import SpeechSttPort, SpeechTtsPort
-from app.domain.ports.rubric_provider_port import RubricProviderPort
+from app.core.v2_session_wiring import (  # noqa: F401
+    _make_preparing_heartbeat,
+    build_aura_v2_session_facade,
+    build_v2_session_planner,
+)
+from app.domain.ports.aura_v2_ports import V2RateLimiterPort
+from app.domain.ports.defense_ai_ports import SpeechTtsPort
 from app.domain.services.v2_speech_normalizer import normalize_v2_speech_text
 from app.infrastructure.adapters.edge_tts_adapter import EdgeTtsAdapter, FallbackTtsAdapter
 from app.infrastructure.adapters.gemini_tts_adapter import GeminiTtsAdapter
-from app.infrastructure.adapters.v2_defense_planner_adapter import (
-    FallbackV2SessionPlannerAdapter,
-    GeminiV2DefensePlannerAdapter,
-    HeuristicV2DefensePlannerAdapter,
-)
 from app.infrastructure.adapters.v2_rate_limiter_adapter import (
     QuotaGuardedTtsAdapter,
     SlidingWindowRateLimiter,
 )
 from app.infrastructure.adapters.v2_tts_safety_adapters import TimedTtsAdapter
-from app.infrastructure.db.repositories.sqlalchemy_defense_repository import (
-    SqlAlchemyDefenseRepository,
-)
-from app.infrastructure.db.repositories.sqlalchemy_fdc_repositories import (
-    SqlAlchemyFdcAnalysisRepository,
-    SqlAlchemyFdcDocumentRepository,
-    SqlAlchemyProjectRepository,
-    SqlAlchemyUnitOfWork,
-)
 
 V2_PRIMARY_COLOMBIAN_VOICE = "es-CO-SalomeNeural"
 V2_EDGE_TTS_RATE = "+5%"
@@ -146,88 +123,4 @@ def build_aura_v2_facade(
             rate_limiter=rate_limiter,
             text_normalizer=normalize_v2_speech_text,
         )
-    )
-
-
-def build_v2_session_planner(
-    settings: Settings,
-    override_planner: V2SessionPlannerPort | None = None,
-) -> V2SessionPlannerPort:
-    """Construye el planificador exclusivo V2 (Gemini 3 preguntas + respaldo heurístico V2)."""
-    if override_planner is not None:
-        return override_planner
-    heuristic = HeuristicV2DefensePlannerAdapter()
-    if not settings.GEMINI_API_KEY.strip():
-        return heuristic
-    gemini = GeminiV2DefensePlannerAdapter(
-        api_key=settings.GEMINI_API_KEY,
-        model=settings.GEMINI_DIALOG_MODEL,
-        fallback_models=settings.gemini_dialog_fallback_models,
-        timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
-        max_retries=settings.GEMINI_MAX_RETRIES,
-        base_delay_seconds=settings.GEMINI_RETRY_BASE_DELAY_SECONDS,
-    )
-    return FallbackV2SessionPlannerAdapter(primary=gemini, secondary=heuristic)
-
-
-def _make_preparing_heartbeat(session_factory: sessionmaker) -> Callable[[UUID, datetime], bool]:
-    """Crea un renovador de reserva con sesión DB corta e independiente por tick."""
-
-    def _touch(session_id: UUID, refreshed_at: datetime) -> bool:
-        with session_factory() as db:
-            repo = SqlAlchemyDefenseRepository(db)
-            updated = repo.touch_preparing_reservation(session_id, refreshed_at)
-            db.commit()
-            return updated
-
-    return _touch
-
-
-def build_aura_v2_session_facade(
-    session: Session,
-    *,
-    rubric_provider: RubricProviderPort,
-    planner_port: V2SessionPlannerPort,
-    stt_port: SpeechSttPort,
-    max_audio_bytes: int,
-    tts_port: SpeechTtsPort,
-    rate_limiter: V2RateLimiterPort,
-    event_bus: InMemoryEventBus,
-    default_max_follow_ups: int,
-    preparing_ttl_seconds: float = 60.0,
-    session_factory: sessionmaker | None = None,
-) -> AuraV2SessionFacade:
-    """Ensambla AuraV2SessionFacade acoplada a la sesión DB de la petición."""
-    defense_repo = SqlAlchemyDefenseRepository(session)
-    heartbeat_fn = _make_preparing_heartbeat(session_factory) if session_factory is not None else None
-    return AuraV2SessionFacade(
-        create_uc=CreateV2DefenseSessionUseCase(
-            project_repo=SqlAlchemyProjectRepository(session),
-            document_repo=SqlAlchemyFdcDocumentRepository(session),
-            analysis_repo=SqlAlchemyFdcAnalysisRepository(session),
-            defense_repo=defense_repo,
-            rubric_provider=rubric_provider,
-            planner_port=planner_port,
-            uow=SqlAlchemyUnitOfWork(session),
-            event_bus=event_bus,
-            default_max_follow_ups=default_max_follow_ups,
-            preparing_ttl_seconds=preparing_ttl_seconds,
-            heartbeat_fn=heartbeat_fn,
-        ),
-        get_uc=GetV2DefenseSessionUseCase(
-            defense_repo=defense_repo,
-            rubric_provider=rubric_provider,
-        ),
-        transcribe_uc=TranscribeV2AnswerUseCase(
-            defense_repo=defense_repo,
-            stt_port=stt_port,
-            rate_limiter=rate_limiter,
-            max_audio_bytes=max_audio_bytes,
-        ),
-        speech_uc=SynthesizeV2SessionSpeechUseCase(
-            defense_repo=defense_repo,
-            tts_port=tts_port,
-            rate_limiter=rate_limiter,
-            text_normalizer=normalize_v2_speech_text,
-        ),
     )

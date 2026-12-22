@@ -104,6 +104,9 @@ class DefenseTurn:
     needs_follow_up: bool
     latency_ms: int
     created_at: datetime
+    idempotency_key: str | None = None
+    ai_fallback_used: bool = False
+    evaluation_model_used: str = ""
 
 
 @dataclass(frozen=True)
@@ -185,15 +188,22 @@ class DefenseSession:
     def current_question(self) -> PlannedQuestion:
         return self.planned_questions[self.current_question_index]
 
-    def has_follow_up_for_current_question(self, turns: list[DefenseTurn]) -> bool:
-        return any(
-            t.question_index == self.current_question_index and t.is_follow_up
+    def follow_up_count_for_current_question(self, turns: list[DefenseTurn]) -> int:
+        return sum(
+            1
             for t in turns
+            if t.question_index == self.current_question_index and t.is_follow_up
         )
+
+    def has_follow_up_for_current_question(self, turns: list[DefenseTurn]) -> bool:
+        return self.follow_up_count_for_current_question(turns) > 0
 
     def is_current_prompt_follow_up(self, turns: list[DefenseTurn]) -> bool:
         current = self.current_question()
-        return bool(current.pending_follow_up_text) and not self.has_follow_up_for_current_question(turns)
+        return (
+            bool(current.pending_follow_up_text)
+            and self.follow_up_count_for_current_question(turns) < self.max_follow_ups_per_question
+        )
 
     def active_prompt_text(self, turns: list[DefenseTurn]) -> str:
         if self.state == DefenseStateStatus.COMPLETED and self.final_summary:

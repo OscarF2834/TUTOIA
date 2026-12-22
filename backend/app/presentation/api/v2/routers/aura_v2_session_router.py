@@ -4,13 +4,18 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile, status
 
 from app.application.dto.aura_v2_session_dtos import CreateV2DefenseSessionCommand
+from app.application.dto.aura_v2_turn_dtos import SubmitV2TurnCommand
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
 from app.application.use_cases.transcribe_v2_answer import V2AnswerTranscript
-from app.domain.entities.defense_enums import JuryProfile
+from app.domain.entities.defense_enums import InputMode, JuryProfile
 from app.presentation.api.dependencies import get_aura_v2_session_facade
 from app.presentation.api.v2.schemas.aura_v2_session_http_schemas import (
     CreateV2DefenseSessionRequestSchema,
     V2DefenseSessionResponseSchema,
+)
+from app.presentation.api.v2.schemas.aura_v2_turn_http_schemas import (
+    SubmitV2TurnRequestSchema,
+    V2TurnSubmissionResponseSchema,
 )
 
 router = APIRouter(prefix="/aura/sessions", tags=["AURA V2 Sustentación"])
@@ -116,3 +121,35 @@ def transcribe_v2_answer(
         content_type=audio.content_type or "",
         client_key=_extract_client_key(request),
     )
+
+
+@router.post(
+    "/{session_id}/turns",
+    response_model=V2TurnSubmissionResponseSchema,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_v2_defense_turn(
+    session_id: UUID,
+    body: SubmitV2TurnRequestSchema,
+    response: Response,
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
+    facade: AuraV2SessionFacade = Depends(get_aura_v2_session_facade),
+) -> V2TurnSubmissionResponseSchema:
+    """Evalúa la respuesta textual previamente transcrita y decide el siguiente paso V2."""
+    resolved_key = body.idempotency_key or (
+        idempotency_key_header.strip() if idempotency_key_header and idempotency_key_header.strip() else None
+    )
+    view = facade.submit_turn(
+        SubmitV2TurnCommand(
+            session_id=session_id,
+            question_index=body.question_index,
+            is_follow_up=body.is_follow_up,
+            transcript_text=body.transcript_text,
+            input_mode=InputMode(body.input_mode),
+            idempotency_key=resolved_key,
+        )
+    )
+    response.headers["Cache-Control"] = "no-store"
+    if view.idempotent_reused:
+        response.status_code = status.HTTP_200_OK
+    return V2TurnSubmissionResponseSchema.from_view(view)

@@ -45,3 +45,24 @@ class DefenseSessionRepositoryPort(Protocol):
 
     def list_turns(self, session_id: UUID) -> list[DefenseTurn]:
         """Lista todos los turnos de una sesión ordenados por turn_number."""
+
+    def get_turn_by_idempotency_key(
+        self,
+        session_id: UUID,
+        idempotency_key: str,
+    ) -> DefenseTurn | None:
+        """Recupera un turno previamente persistido con la misma clave en la sesión."""
+
+    def claim_session_for_turn_evaluation(
+        self,
+        session_id: UUID,
+        expected_question_index: int,
+    ) -> str | None:
+        """Reclama atómicamente la sesión pasando a EVALUATING_TURN y retorna estado previo."""
+
+    def release_turn_evaluation_claim(
+        self,
+        session_id: UUID,
+        restore_state: str,
+    ) -> None:
+        """Libera la reserva EVALUATING_TURN si falló el proveedor antes de persistir turno."""

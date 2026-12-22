@@ -5,22 +5,15 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.domain.entities.defense_enums import (
-    DefenseStateStatus,
-    InputMode,
-    JuryProfile,
-    Verdict,
-)
-from app.domain.entities.defense_session import (
-    CriterionScoreDetail,
-    DefenseSession,
-    DefenseTurn,
-    FinalDefenseSummary,
-    PlannedQuestion,
-    TurnRubricEvaluation,
-)
+from app.domain.entities.defense_enums import DefenseStateStatus
+from app.domain.entities.defense_session import DefenseSession, DefenseTurn
 from app.infrastructure.db.models.defense_session_model import DefenseSessionModel
 from app.infrastructure.db.models.defense_turn_model import DefenseTurnModel
+from app.infrastructure.db.repositories.sqlalchemy_defense_mappers import (
+    build_turn_model,
+    map_session_from_model,
+    map_turn_from_model,
+)
 
 
 class SqlAlchemyDefenseRepository:
@@ -119,9 +112,51 @@ class SqlAlchemyDefenseRepository:
         )
         return bool(updated and updated > 0)
 
+    def claim_session_for_turn_evaluation(
+        self,
+        session_id: UUID,
+        expected_question_index: int,
+    ) -> str | None:
+        row = (
+            self._session.query(DefenseSessionModel.state)
+            .filter(
+                DefenseSessionModel.id == session_id,
+                DefenseSessionModel.experience_version == "v2",
+                DefenseSessionModel.current_question_index == expected_question_index,
+                DefenseSessionModel.state.in_(
+                    (
+                        DefenseStateStatus.AURA_SPEAKING.value,
+                        DefenseStateStatus.LISTENING_STUDENT.value,
+                    )
+                ),
+            )
+            .first()
+        )
+        if row is None:
+            return None
+        prev_state = str(row[0])
+        updated = (
+            self._session.query(DefenseSessionModel)
+            .filter(
+                DefenseSessionModel.id == session_id,
+                DefenseSessionModel.experience_version == "v2",
+                DefenseSessionModel.current_question_index == expected_question_index,
+                DefenseSessionModel.state == prev_state,
+            )
+            .update({"state": DefenseStateStatus.EVALUATING_TURN.value}, synchronize_session=False)
+        )
+        return prev_state if updated and updated > 0 else None
+
+    def release_turn_evaluation_claim(self, session_id: UUID, restore_state: str) -> None:
+        self._session.query(DefenseSessionModel).filter(
+            DefenseSessionModel.id == session_id,
+            DefenseSessionModel.experience_version == "v2",
+            DefenseSessionModel.state == DefenseStateStatus.EVALUATING_TURN.value,
+        ).update({"state": restore_state}, synchronize_session=False)
+
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         model = self._session.get(DefenseSessionModel, session_id)
-        return self._map_session(model) if model is not None else None
+        return map_session_from_model(model) if model is not None else None
 
     def get_session_by_idempotency_key(self, idempotency_key: str) -> DefenseSession | None:
         model = (
@@ -129,7 +164,7 @@ class SqlAlchemyDefenseRepository:
             .filter(DefenseSessionModel.idempotency_key == idempotency_key)
             .first()
         )
-        return self._map_session(model) if model is not None else None
+        return map_session_from_model(model) if model is not None else None
 
     def get_active_session_for_document(
         self,
@@ -146,48 +181,10 @@ class SqlAlchemyDefenseRepository:
             .order_by(DefenseSessionModel.created_at.desc())
             .first()
         )
-        return self._map_session(model) if model is not None else None
-
-    @classmethod
-    def _map_session(cls, model: DefenseSessionModel) -> DefenseSession:
-        summary = cls._map_summary(model.final_summary) if model.final_summary else None
-        return DefenseSession(
-            id=model.id,
-            fdc_document_id=model.fdc_document_id,
-            jury_profile=JuryProfile(model.jury_profile),
-            state=DefenseStateStatus(model.state),
-            current_question_index=model.current_question_index,
-            planned_questions=[PlannedQuestion(**q) for q in model.planned_questions],
-            custom_vocabulary=list(model.custom_vocabulary),
-            overall_score=model.overall_score,
-            final_summary=summary,
-            created_at=model.created_at,
-            completed_at=model.completed_at,
-            experience_version=model.experience_version or "v1",
-            max_follow_ups_per_question=model.max_follow_ups_per_question,
-            idempotency_key=model.idempotency_key,
-            ai_fallback_used=bool(model.ai_fallback_used),
-            planning_model_used=model.planning_model_used or "",
-        )
+        return map_session_from_model(model) if model is not None else None
 
     def add_turn(self, turn: DefenseTurn) -> None:
-        model = DefenseTurnModel(
-            id=turn.id,
-            session_id=turn.session_id,
-            turn_number=turn.turn_number,
-            question_index=turn.question_index,
-            is_follow_up=turn.is_follow_up,
-            thematic_axis=turn.thematic_axis,
-            aura_question_text=turn.aura_question_text,
-            student_transcript=turn.student_transcript,
-            input_mode=turn.input_mode.value,
-            rubric_scores=asdict(turn.rubric_scores),
-            turn_feedback=turn.turn_feedback,
-            needs_follow_up=turn.needs_follow_up,
-            latency_ms=turn.latency_ms,
-            created_at=turn.created_at,
-        )
-        self._session.add(model)
+        self._session.add(build_turn_model(turn))
 
     def list_turns(self, session_id: UUID) -> list[DefenseTurn]:
         models = (
@@ -196,39 +193,19 @@ class SqlAlchemyDefenseRepository:
             .order_by(DefenseTurnModel.turn_number.asc())
             .all()
         )
-        return [self._map_turn(m) for m in models]
+        return [map_turn_from_model(m) for m in models]
 
-    @staticmethod
-    def _map_summary(data: dict) -> FinalDefenseSummary:
-        return FinalDefenseSummary(
-            verdict=Verdict(data["verdict"]),
-            criteria_averages=dict(data["criteria_averages"]),
-            strengths=list(data["strengths"]),
-            improvements=list(data["improvements"]),
-            closing_message=data["closing_message"],
-            human_in_the_loop_notice=data["human_in_the_loop_notice"],
+    def get_turn_by_idempotency_key(
+        self,
+        session_id: UUID,
+        idempotency_key: str,
+    ) -> DefenseTurn | None:
+        model = (
+            self._session.query(DefenseTurnModel)
+            .filter(
+                DefenseTurnModel.session_id == session_id,
+                DefenseTurnModel.idempotency_key == idempotency_key,
+            )
+            .first()
         )
-
-    @staticmethod
-    def _map_turn(model: DefenseTurnModel) -> DefenseTurn:
-        rubric_data = model.rubric_scores
-        evaluation = TurnRubricEvaluation(
-            weighted_score=float(rubric_data["weighted_score"]),
-            criteria=[CriterionScoreDetail(**c) for c in rubric_data["criteria"]],
-        )
-        return DefenseTurn(
-            id=model.id,
-            session_id=model.session_id,
-            turn_number=model.turn_number,
-            question_index=model.question_index,
-            is_follow_up=model.is_follow_up,
-            thematic_axis=model.thematic_axis,
-            aura_question_text=model.aura_question_text,
-            student_transcript=model.student_transcript,
-            input_mode=InputMode(model.input_mode),
-            rubric_scores=evaluation,
-            turn_feedback=model.turn_feedback,
-            needs_follow_up=model.needs_follow_up,
-            latency_ms=model.latency_ms,
-            created_at=model.created_at,
-        )
+        return map_turn_from_model(model) if model is not None else None

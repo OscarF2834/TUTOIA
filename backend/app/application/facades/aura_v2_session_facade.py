@@ -7,8 +7,13 @@ from app.application.dto.aura_v2_session_dtos import (
     CreateV2DefenseSessionCommand,
     V2DefenseSessionView,
 )
+from app.application.dto.aura_v2_turn_dtos import (
+    SubmitV2TurnCommand,
+    V2TurnSubmissionView,
+)
 from app.application.use_cases.create_v2_defense_session import CreateV2DefenseSessionUseCase
 from app.application.use_cases.get_v2_defense_session import GetV2DefenseSessionUseCase
+from app.application.use_cases.submit_v2_defense_turn import SubmitV2DefenseTurnUseCase
 from app.application.use_cases.synthesize_v2_session_speech import (
     SynthesizeV2SessionSpeechUseCase,
 )
@@ -24,11 +29,17 @@ class AuraV2SessionFacade:
         get_uc: GetV2DefenseSessionUseCase,
         speech_uc: SynthesizeV2SessionSpeechUseCase,
         transcribe_uc: TranscribeV2AnswerUseCase,
+        submit_turn_uc: SubmitV2DefenseTurnUseCase,
     ) -> None:
         self._create_uc = create_uc
         self._get_uc = get_uc
         self._speech_uc = speech_uc
         self._transcribe_uc = transcribe_uc
+        self._submit_turn_uc = submit_turn_uc
+
+    def submit_turn(self, cmd: SubmitV2TurnCommand) -> V2TurnSubmissionView:
+        """Evalúa una respuesta textual transcrita y avanza el estado de la sesión V2."""
+        return self._submit_turn_uc.execute(cmd)
 
     def transcribe_answer(
         self, *, session_id: UUID, question_index: int, is_follow_up: bool,

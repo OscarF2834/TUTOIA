@@ -98,3 +98,39 @@ def ensure_defense_session_v2_columns(engine: Engine) -> None:
         deduplicate_legacy_active_v2_sessions(conn)
         for stmt in index_statements:
             conn.execute(text(stmt))
+    ensure_defense_turn_v2_columns(engine)
+
+
+def ensure_defense_turn_v2_columns(engine: Engine) -> None:
+    """Agrega columnas e índices de idempotencia V2 sobre defense_turns."""
+    inspector = inspect(engine)
+    if "defense_turns" not in inspector.get_table_names():
+        return
+
+    existing_columns = {col["name"] for col in inspector.get_columns("defense_turns")}
+    bool_default = "FALSE" if engine.dialect.name == "postgresql" else "0"
+    column_statements: list[str] = []
+    if "idempotency_key" not in existing_columns:
+        column_statements.append(
+            "ALTER TABLE defense_turns ADD COLUMN idempotency_key VARCHAR(120)"
+        )
+    if "ai_fallback_used" not in existing_columns:
+        column_statements.append(
+            f"ALTER TABLE defense_turns ADD COLUMN ai_fallback_used BOOLEAN NOT NULL DEFAULT {bool_default}"
+        )
+    if "evaluation_model_used" not in existing_columns:
+        column_statements.append(
+            "ALTER TABLE defense_turns ADD COLUMN evaluation_model_used VARCHAR(80) NOT NULL DEFAULT ''"
+        )
+
+    index_statements = [
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_turns_session_turn_number "
+        "ON defense_turns (session_id, turn_number)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_turns_session_idempotency "
+        "ON defense_turns (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+    ]
+    with engine.begin() as conn:
+        for stmt in column_statements:
+            conn.execute(text(stmt))
+        for stmt in index_statements:
+            conn.execute(text(stmt))
