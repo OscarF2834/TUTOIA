@@ -4,6 +4,8 @@ import type {
   AuraV2ScriptId,
   AuraV2SpeechPayload,
   AuraV2SseEvent,
+  AuraV2TurnRequest,
+  AuraV2TurnResult,
 } from "@/domain/models/auraV2";
 
 export interface IAuraV2ApiPort {
@@ -36,4 +38,7 @@ export interface IAuraV2ApiPort {
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<AuraV2SpeechPayload>;
+
+  /** Evalúa una respuesta ya transcrita. Es idempotente por `idempotencyKey`. */
+  submitV2Turn(request: AuraV2TurnRequest, signal?: AbortSignal): Promise<AuraV2TurnResult>;
 }

@@ -2,13 +2,16 @@ import { useCallback, useRef } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type {
   AuraV2AudioTelemetry,
+  AuraV2DefenseSession,
   AuraV2ScriptId,
   AuraV2Stage,
 } from "@/domain/models/auraV2";
+import { isSessionCompleted } from "@/domain/rules/auraV2TurnRules";
 import type { AuraV2MachineEvent } from "@/domain/states/auraV2StateMachine";
 import { useAuraV2DefenseSession } from "@/presentation/hooks/useAuraV2DefenseSession";
 import { useAuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
 import { useAuraV2OralCapture } from "@/presentation/hooks/useAuraV2OralCapture";
+import { useAuraV2TurnEvaluation } from "@/presentation/hooks/useAuraV2TurnEvaluation";
 import type { PlayScriptHooks } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
 export interface UseAuraV2DefenseFlowDeps {
@@ -72,19 +75,52 @@ export function useAuraV2DefenseFlow(deps: UseAuraV2DefenseFlowDeps) {
 
   hasCapturedRef.current = oralCapture.capturedClip !== null;
   const transcription = useAuraV2Transcription(defense.defenseSession, oralCapture.capturedClip);
-
   const { resetCapture, cancelActiveCapture } = oralCapture;
   const { resetDefense, cancelDefense, replayActiveQuestion, clearAudioIssue, startDefense } = defense;
+  const { advanceSession, finishSession } = defense;
+
+  /** La captura anterior solo se limpia cuando el backend confirma (o reconcilia) el turno. */
+  const handleTurnConfirmed = useCallback(
+    (next: AuraV2DefenseSession) => {
+      hasCapturedRef.current = false;
+      resetCapture();
+      if (isSessionCompleted(next)) {
+        finishSession(next);
+        deps.dispatch({ type: "DEFENSE_TURN_COMPLETED" });
+        return;
+      }
+      deps.dispatch({ type: "DEFENSE_TURN_ADVANCED" });
+      advanceSession(next);
+    },
+    [advanceSession, deps, finishSession, resetCapture],
+  );
+
+  const turn = useAuraV2TurnEvaluation({
+    session: defense.defenseSession,
+    clip: oralCapture.capturedClip,
+    transcript: transcription.value.status === "ready" ? transcription.value.transcript : null,
+    canSubmitNow: () =>
+      deps.stageRef.current === "DEFENSE_ANSWER_CAPTURED" &&
+      !deps.isSummarySpeakingRef.current &&
+      !defense.isVoiceBusy,
+    onSubmitted: () => deps.dispatch({ type: "DEFENSE_TURN_SUBMITTED" }),
+    onFailed: () => deps.dispatch({ type: "DEFENSE_TURN_FAILED" }),
+    onConfirmed: handleTurnConfirmed,
+    onSessionLost: (reason) => deps.dispatch({ type: "DEFENSE_SESSION_FAILED", reason }),
+  });
+  const { reset: resetTurn } = turn;
 
   const resetDefenseFlow = useCallback(() => {
+    resetTurn();
     resetCapture();
     resetDefense();
-  }, [resetCapture, resetDefense]);
+  }, [resetCapture, resetDefense, resetTurn]);
 
   const replayDefenseQuestion = useCallback(() => {
+    if (turn.isBusy) return;
     cancelActiveCapture();
     replayActiveQuestion();
-  }, [cancelActiveCapture, replayActiveQuestion]);
+  }, [cancelActiveCapture, replayActiveQuestion, turn.isBusy]);
 
   const continueReadingDefense = useCallback(() => {
     clearAudioIssue();
@@ -107,7 +143,7 @@ export function useAuraV2DefenseFlow(deps: UseAuraV2DefenseFlowDeps) {
     defenseSession: defense.defenseSession,
     isDefenseVoiceBusy: defense.isVoiceBusy,
     defenseAudioIssue: defense.audioIssue,
-    oralCapture: { ...oralCapture, transcription },
+    oralCapture: { ...oralCapture, transcription, turn },
     startDefense,
     cancelDefense,
     resetDefenseFlow,

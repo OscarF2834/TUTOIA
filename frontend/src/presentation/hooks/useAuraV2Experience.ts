@@ -265,7 +265,8 @@ export function useAuraV2Experience() {
       const st = snapshot.stage;
       if (
         st === "ANALYZING_DOCUMENT" || st === "PREPARING_DEFENSE" || st === "DEFENSE_ERROR" ||
-        st === "DEFENSE_REQUESTING_PERMISSION" || st === "DEFENSE_LISTENING" || st === "DEFENSE_PROCESSING_AUDIO"
+        st === "DEFENSE_REQUESTING_PERMISSION" || st === "DEFENSE_LISTENING" || st === "DEFENSE_PROCESSING_AUDIO" ||
+        st === "DEFENSE_EVALUATING_TURN" || st === "DEFENSE_COMPLETED"
       ) return;
       if (st === "DEFENSE_ACTIVE" || st === "DEFENSE_READY_TO_LISTEN" || st === "DEFENSE_ANSWER_CAPTURED") {
         defenseFlow.replayDefenseQuestion();

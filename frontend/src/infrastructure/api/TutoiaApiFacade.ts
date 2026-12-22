@@ -3,7 +3,7 @@ import type {
   AuraV2TranscriptionRequest,
   AuraV2ScriptId,
   AuraV2SseEvent,
-  AuraV2SpeechPayload,
+  AuraV2SpeechPayload, AuraV2TurnRequest, AuraV2TurnResult,
 } from "@/domain/models/auraV2";
 import type {
   ActaExportFormat,
@@ -33,6 +33,7 @@ import {
   requestV2Transcription,
   requestV2SpeechSynthesis,
 } from "@/infrastructure/api/auraV2ApiClient";
+import { requestV2SubmitTurn } from "@/infrastructure/api/auraV2TurnApiClient";
 import {
   httpRequest,
   requestBlobWithHeaders,
@@ -237,6 +238,10 @@ export class TutoiaApiFacade
 
   synthesizeV2SessionSpeech(sessionId: string, signal?: AbortSignal): Promise<AuraV2SpeechPayload> {
     return requestV2SessionSpeechSynthesis(sessionId, signal);
+  }
+
+  submitV2Turn(request: AuraV2TurnRequest, signal?: AbortSignal): Promise<AuraV2TurnResult> {
+    return requestV2SubmitTurn(request, signal);
   }
 }
 

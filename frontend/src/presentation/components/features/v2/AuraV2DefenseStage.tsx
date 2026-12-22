@@ -2,8 +2,10 @@ import { AlertTriangle, BookOpen, CheckCircle2, Loader2, RefreshCw, RotateCcw, U
 import type { AuraV2DefenseSession, AuraV2Stage } from "@/domain/models/auraV2";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { AuraV2CapturePanel } from "@/presentation/components/features/v2/AuraV2CapturePanel";
+import { AuraV2DefenseCompletedCard } from "@/presentation/components/features/v2/AuraV2DefenseCompletedCard";
 import type { DefenseAudioIssue } from "@/presentation/hooks/useAuraV2DefenseSession";
 import type { AuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
+import type { AuraV2TurnEvaluation } from "@/presentation/hooks/useAuraV2TurnEvaluation";
 import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture";
 
 export interface AuraV2DefenseStageProps {
@@ -21,6 +23,7 @@ export interface AuraV2DefenseStageProps {
     silenceCountdownMs: number | null;
     capturedClip: OralCapturedClip | null;
     transcription: AuraV2Transcription;
+    turn: AuraV2TurnEvaluation;
     captureError: string | null;
   };
   onCancelPreparing: () => void;
@@ -89,6 +92,16 @@ export function AuraV2DefenseStage({
     );
   }
 
+  if (stage === "DEFENSE_COMPLETED") {
+    return (
+      <AuraV2DefenseCompletedCard
+        projectTitle={projectTitle}
+        onNewDocument={onNewDocument}
+        onBackToWelcome={onBackToWelcome}
+      />
+    );
+  }
+
   if (stage === "DEFENSE_ERROR" || !session?.activeQuestion) {
     return (
       <section
@@ -136,12 +149,14 @@ export function AuraV2DefenseStage({
   }
 
   const question = session.activeQuestion;
+  const isEvaluatingTurn = stage === "DEFENSE_EVALUATING_TURN";
   const isCapturePhase =
     stage === "DEFENSE_READY_TO_LISTEN" ||
     stage === "DEFENSE_REQUESTING_PERMISSION" ||
     stage === "DEFENSE_LISTENING" ||
     stage === "DEFENSE_PROCESSING_AUDIO" ||
-    stage === "DEFENSE_ANSWER_CAPTURED";
+    stage === "DEFENSE_ANSWER_CAPTURED" ||
+    isEvaluatingTurn;
 
   return (
     <section
@@ -153,6 +168,11 @@ export function AuraV2DefenseStage({
           <span className="inline-flex items-center rounded-full border border-cyan-400/40 bg-cyan-500/15 px-3 py-1 font-medium text-cyan-100">
             Pregunta {question.index + 1} de {session.totalQuestions}
           </span>
+          {question.isFollowUp && (
+            <span className="inline-flex items-center rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 font-medium text-amber-100">
+              Contrapregunta
+            </span>
+          )}
           {question.sourceSection && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/60 px-3 py-1 text-slate-300">
               <BookOpen className="h-3 w-3 text-cyan-300" aria-hidden="true" />
@@ -164,6 +184,12 @@ export function AuraV2DefenseStage({
         <p className="mt-4 text-sm leading-relaxed text-slate-100 md:text-base">
           {question.questionText}
         </p>
+
+        {captureState.turn.notice && (
+          <p role="status" className="mt-3 rounded-lg border border-cyan-400/25 bg-cyan-950/30 px-3 py-1.5 text-xs text-cyan-100">
+            {captureState.turn.notice}
+          </p>
+        )}
 
         <div className="mt-4 flex flex-col items-center gap-3">
           {isCapturePhase ? (
@@ -177,6 +203,7 @@ export function AuraV2DefenseStage({
               silenceCountdownMs={captureState.silenceCountdownMs}
               capturedClip={captureState.capturedClip}
               transcription={captureState.transcription}
+              turn={captureState.turn}
               captureError={captureState.captureError}
               onStartCapture={onStartCapture}
               onFinishCapture={onFinishCapture}
@@ -222,6 +249,8 @@ export function AuraV2DefenseStage({
           type="button"
           disabled={
             isSpeaking ||
+            isEvaluatingTurn ||
+            captureState.turn.isBusy ||
             stage === "DEFENSE_REQUESTING_PERMISSION" ||
             stage === "DEFENSE_LISTENING" ||
             stage === "DEFENSE_PROCESSING_AUDIO"

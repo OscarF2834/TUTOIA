@@ -26,13 +26,20 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
     experience.stage === "DEFENSE_LISTENING" ||
     experience.stage === "DEFENSE_PROCESSING_AUDIO" ||
     experience.stage === "DEFENSE_ANSWER_CAPTURED" ||
+    experience.stage === "DEFENSE_EVALUATING_TURN" ||
+    experience.stage === "DEFENSE_COMPLETED" ||
     experience.stage === "DEFENSE_ERROR";
   const isCaptureBusy =
     experience.stage === "DEFENSE_REQUESTING_PERMISSION" ||
     experience.stage === "DEFENSE_LISTENING" ||
-    experience.stage === "DEFENSE_PROCESSING_AUDIO";
-  const stageLabel = isDefenseStage
-    ? "Etapa 5 · Sustentación oral"
+    experience.stage === "DEFENSE_PROCESSING_AUDIO" ||
+    experience.stage === "DEFENSE_EVALUATING_TURN" ||
+    experience.stage === "DEFENSE_COMPLETED";
+  const stageLabel =
+    experience.stage === "DEFENSE_COMPLETED"
+      ? "Etapa 5 · Sustentación finalizada"
+      : isDefenseStage
+        ? "Etapa 5 · Sustentación oral"
     : isAwaitingConfirm
       ? "Etapa 4 · Confirmación"
       : isSummary
@@ -60,7 +67,9 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
                 ? "Analizando documento"
                 : experience.stage === "PREPARING_DEFENSE" && !experience.isSummarySpeaking
                   ? "Preparando sustentación"
-                  : undefined
+                  : experience.stage === "DEFENSE_EVALUATING_TURN"
+                    ? "Analizando respuesta"
+                    : undefined
           }
           statusSubtitleOverride={
             isPreparingVoice
@@ -71,7 +80,11 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
                   ? "Preparado para escuchar tu respuesta"
                   : experience.stage === "DEFENSE_PROCESSING_AUDIO"
                     ? "Procesando tu respuesta grabada"
-                    : undefined
+                    : experience.stage === "DEFENSE_EVALUATING_TURN"
+                      ? "Revisando tu respuesta para continuar"
+                      : experience.stage === "DEFENSE_COMPLETED"
+                        ? "Has completado tu sustentación oral"
+                        : undefined
           }
         />
 

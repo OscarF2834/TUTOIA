@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuraV2DefenseSession, AuraV2ScriptId } from "@/domain/models/auraV2";
 import { ApiHttpError } from "@/infrastructure/api/httpClient";
 import { tutoiaApi } from "@/infrastructure/api/TutoiaApiFacade";
+import {
+  generateStableKey,
+  resolveNarrationFailure,
+  waitMs,
+} from "@/presentation/utils/auraV2DefenseSessionUtils";
 import type { PlayScriptHooks } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
 export type DefenseAudioIssue = "blocked" | "failed" | null;
@@ -25,32 +30,6 @@ export interface UseAuraV2DefenseSessionDeps {
   readonly onQuestionSpeechStarted: () => void;
   readonly onQuestionSpeechEnded: () => void;
   readonly onQuestionAudioUnavailable: (reason: string) => void;
-}
-
-function generateStableKey(documentId: string): string {
-  const rand =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `v2-def-${documentId.slice(0, 8)}-${rand}`.slice(0, 120);
-}
-
-function waitMs(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
-      return;
-    }
-    const id = window.setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      window.clearTimeout(id);
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
@@ -112,27 +91,13 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
         }
       } catch (err) {
         if (!mountedRef.current || runIdRef.current !== expectedRunId) return;
-        const httpStatus =
-          err instanceof ApiHttpError
-            ? err.status
-            : typeof err === "object" && err !== null && "status" in err
-              ? (err as { status?: unknown }).status
-              : null;
-        if (httpStatus === 404 || httpStatus === 409 || httpStatus === 422 || httpStatus === 429) {
-          const detail = err instanceof ApiHttpError ? err.detail : "";
-          const msg =
-            httpStatus === 404
-              ? "La sesión de sustentación ya no está disponible. Puedes iniciar una nueva."
-              : httpStatus === 429
-                ? "Se alcanzó el límite temporal de síntesis de voz. Puedes continuar leyendo o reintentar en unos segundos."
-                : detail || "La sesión no se encuentra en un estado válido para narrar la pregunta.";
-          depsRef.current.onSessionFailed(msg);
+        const failure = resolveNarrationFailure(err);
+        if (failure.kind === "session") {
+          depsRef.current.onSessionFailed(failure.message);
           return;
         }
         setAudioIssue("failed");
-        depsRef.current.onQuestionAudioUnavailable(
-          "No fue posible reproducir el audio de la pregunta. Puedes reintentar o continuar leyendo.",
-        );
+        depsRef.current.onQuestionAudioUnavailable(failure.message);
       } finally {
         if (runIdRef.current === expectedRunId) setBusy(false);
       }
@@ -213,6 +178,31 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
     setAudioIssue(null);
   }, []);
 
+  /** Adopta la sesión confirmada por el backend y narra su nueva pregunta activa. */
+  const advanceSession = useCallback(
+    (next: AuraV2DefenseSession) => {
+      const runId = ++runIdRef.current;
+      sessionRef.current = next;
+      setDefenseSession(next);
+      setAudioIssue(null);
+      void narrateActiveQuestion(next, runId);
+    },
+    [narrateActiveQuestion],
+  );
+
+  /** Adopta una sesión finalizada: detiene cualquier locución y no narra nada más. */
+  const finishSession = useCallback(
+    (next: AuraV2DefenseSession) => {
+      runIdRef.current += 1;
+      setBusy(false);
+      setAudioIssue(null);
+      depsRef.current.stopSpeech();
+      sessionRef.current = next;
+      setDefenseSession(next);
+    },
+    [setBusy],
+  );
+
   const cancelDefense = useCallback(() => {
     runIdRef.current += 1;
     setBusy(false);
@@ -251,6 +241,8 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
     startDefense,
     replayActiveQuestion,
     clearAudioIssue,
+    advanceSession,
+    finishSession,
     cancelDefense,
     resetDefense,
   };

@@ -1,4 +1,12 @@
-import type { AuraV2Stage, AuraV2VisualState } from "@/domain/models/auraV2";
+import {
+  buildSnapshot,
+  DOCUMENT_STAGES,
+  type AuraV2MachineSnapshot,
+} from "@/domain/states/auraV2StageSnapshot";
+import { transitionDefenseStage } from "@/domain/states/auraV2DefenseTransitions";
+
+export { deriveVisualStateForStage } from "@/domain/states/auraV2StageSnapshot";
+export type { AuraV2MachineSnapshot } from "@/domain/states/auraV2StageSnapshot";
 
 export type AuraV2MachineEvent =
   | { readonly type: "REQUEST_WELCOME_SPEECH" }
@@ -44,93 +52,11 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_CAPTURE_COMPLETED" }
   | { readonly type: "DEFENSE_CAPTURE_CANCELLED" }
   | { readonly type: "DEFENSE_CAPTURE_FAILED"; readonly reason: string }
+  | { readonly type: "DEFENSE_TURN_SUBMITTED" }
+  | { readonly type: "DEFENSE_TURN_FAILED" }
+  | { readonly type: "DEFENSE_TURN_ADVANCED" }
+  | { readonly type: "DEFENSE_TURN_COMPLETED" }
   | { readonly type: "BACK_TO_WELCOME" };
-
-export interface AuraV2MachineSnapshot {
-  readonly stage: AuraV2Stage;
-  readonly visualState: AuraV2VisualState;
-  readonly hasStartedExperience: boolean;
-  readonly canContinue: boolean;
-  readonly autoplayBlocked: boolean;
-  readonly isDocumentStage: boolean;
-  readonly isSummarySpeaking: boolean;
-  readonly isConfirmListening: boolean;
-  readonly lastNotice: string | null;
-}
-
-const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
-  "REQUESTING_DOCUMENT",
-  "AWAITING_DOCUMENT",
-  "DOCUMENT_SELECTED",
-  "DOCUMENT_ERROR",
-  "DOCUMENT_READY_FOR_ANALYSIS",
-  "ANALYZING_DOCUMENT",
-  "DOCUMENT_SUMMARY",
-  "AWAITING_READY_CONFIRM",
-  "PREPARING_DEFENSE",
-  "DEFENSE_ACTIVE",
-  "DEFENSE_READY_TO_LISTEN",
-  "DEFENSE_REQUESTING_PERMISSION",
-  "DEFENSE_LISTENING",
-  "DEFENSE_PROCESSING_AUDIO",
-  "DEFENSE_ANSWER_CAPTURED",
-  "DEFENSE_ERROR",
-]);
-
-export function deriveVisualStateForStage(
-  stage: AuraV2Stage,
-  isSummarySpeaking = false,
-  isConfirmListening = false,
-): AuraV2VisualState {
-  switch (stage) {
-    case "WELCOME_PREPARING_SPEECH":
-    case "ANALYZING_DOCUMENT":
-    case "DEFENSE_REQUESTING_PERMISSION":
-    case "DEFENSE_PROCESSING_AUDIO":
-      return "analizando";
-    case "WELCOME_SPEAKING":
-    case "REQUESTING_DOCUMENT":
-      return "hablando";
-    case "DOCUMENT_SUMMARY":
-    case "DEFENSE_ACTIVE":
-      return isSummarySpeaking ? "hablando" : "bienvenida";
-    case "AWAITING_READY_CONFIRM":
-      if (isSummarySpeaking) return "hablando";
-      return isConfirmListening ? "escuchando" : "bienvenida";
-    case "DEFENSE_LISTENING":
-      return "escuchando";
-    case "PREPARING_DEFENSE":
-      return isSummarySpeaking ? "hablando" : "analizando";
-    case "DEFENSE_READY_TO_LISTEN":
-    case "DEFENSE_ANSWER_CAPTURED":
-    case "DEFENSE_ERROR":
-      return "bienvenida";
-    default:
-      return "bienvenida";
-  }
-}
-
-function buildSnapshot(
-  stage: AuraV2Stage,
-  hasStartedExperience: boolean,
-  autoplayBlocked: boolean,
-  lastNotice: string | null,
-  isSummarySpeaking = false,
-  isConfirmListening = false,
-): AuraV2MachineSnapshot {
-  const isDocumentStage = DOCUMENT_STAGES.has(stage);
-  return {
-    stage,
-    visualState: deriveVisualStateForStage(stage, isSummarySpeaking, isConfirmListening),
-    hasStartedExperience,
-    canContinue: hasStartedExperience && !isDocumentStage,
-    autoplayBlocked,
-    isDocumentStage,
-    isSummarySpeaking,
-    isConfirmListening,
-    lastNotice,
-  };
-}
 
 export function createInitialAuraV2Snapshot(): AuraV2MachineSnapshot {
   return buildSnapshot("WELCOME_IDLE", false, false, null);
@@ -236,82 +162,6 @@ function transitionDocumentStage(
       return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, current.lastNotice, false, false) : current;
     case "CONFIRM_READY":
       return current.stage === "AWAITING_READY_CONFIRM" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
-    case "DEFENSE_INTRO_STARTED":
-      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("PREPARING_DEFENSE", true, false, null, true) : current;
-    case "DEFENSE_INTRO_ENDED":
-      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("PREPARING_DEFENSE", true, false, null, false) : current;
-    case "DEFENSE_SESSION_READY":
-      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, false) : current;
-    case "DEFENSE_SESSION_FAILED":
-      return current.stage === "PREPARING_DEFENSE" ||
-        current.stage === "DEFENSE_ACTIVE" ||
-        current.stage === "DEFENSE_READY_TO_LISTEN"
-        ? buildSnapshot("DEFENSE_ERROR", true, false, event.reason)
-        : current;
-    case "DEFENSE_RETRY":
-      return current.stage === "DEFENSE_ERROR" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
-    case "DEFENSE_QUESTION_SPEECH_STARTED":
-      return current.stage === "DEFENSE_ACTIVE" ||
-        current.stage === "DEFENSE_READY_TO_LISTEN" ||
-        current.stage === "DEFENSE_ANSWER_CAPTURED"
-        ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, true)
-        : current;
-    case "DEFENSE_QUESTION_SPEECH_ENDED":
-      return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
-        ? buildSnapshot(
-            event.hasCapturedAnswer ? "DEFENSE_ANSWER_CAPTURED" : "DEFENSE_READY_TO_LISTEN",
-            true,
-            false,
-            null,
-            false,
-          )
-        : current;
-    case "DEFENSE_QUESTION_AUDIO_UNAVAILABLE":
-      return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
-        ? buildSnapshot("DEFENSE_ACTIVE", true, false, event.reason, false)
-        : current;
-    case "DEFENSE_CONTINUE_READING":
-      return current.stage === "DEFENSE_ACTIVE"
-        ? buildSnapshot(
-            event.hasCapturedAnswer ? "DEFENSE_ANSWER_CAPTURED" : "DEFENSE_READY_TO_LISTEN",
-            true,
-            false,
-            null,
-            false,
-          )
-        : current;
-    case "DEFENSE_CAPTURE_REQUESTING":
-      return current.stage === "DEFENSE_READY_TO_LISTEN" || current.stage === "DEFENSE_ANSWER_CAPTURED"
-        ? buildSnapshot("DEFENSE_REQUESTING_PERMISSION", true, false, null, false)
-        : current;
-    case "DEFENSE_CAPTURE_STARTED":
-      return current.stage === "DEFENSE_REQUESTING_PERMISSION" ||
-        current.stage === "DEFENSE_READY_TO_LISTEN" ||
-        current.stage === "DEFENSE_ANSWER_CAPTURED"
-        ? buildSnapshot("DEFENSE_LISTENING", true, false, null, false)
-        : current;
-    case "DEFENSE_CAPTURE_PROCESSING":
-      return current.stage === "DEFENSE_LISTENING"
-        ? buildSnapshot("DEFENSE_PROCESSING_AUDIO", true, false, null, false)
-        : current;
-    case "DEFENSE_CAPTURE_COMPLETED":
-      return current.stage === "DEFENSE_LISTENING" || current.stage === "DEFENSE_PROCESSING_AUDIO"
-        ? buildSnapshot("DEFENSE_ANSWER_CAPTURED", true, false, null, false)
-        : current;
-    case "DEFENSE_CAPTURE_CANCELLED":
-      return current.stage === "DEFENSE_REQUESTING_PERMISSION" ||
-        current.stage === "DEFENSE_LISTENING" ||
-        current.stage === "DEFENSE_PROCESSING_AUDIO" ||
-        current.stage === "DEFENSE_ANSWER_CAPTURED"
-        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
-        : current;
-    case "DEFENSE_CAPTURE_FAILED":
-      return current.stage === "DEFENSE_REQUESTING_PERMISSION" ||
-        current.stage === "DEFENSE_READY_TO_LISTEN" ||
-        current.stage === "DEFENSE_LISTENING" ||
-        current.stage === "DEFENSE_PROCESSING_AUDIO"
-        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, event.reason, false)
-        : current;
     case "REQUEST_MORE_TIME":
       return current.stage === "AWAITING_READY_CONFIRM"
         ? buildSnapshot("AWAITING_READY_CONFIRM", true, false, "Sin problema, tómate un momento. Cuando estés listo, pulsa «Estoy listo».")
@@ -327,6 +177,6 @@ function transitionDocumentStage(
     case "DOCUMENT_PROMPT_FAILED":
       return current.stage === "REQUESTING_DOCUMENT" ? buildSnapshot("AWAITING_DOCUMENT", true, false, event.reason) : current;
     default:
-      return current;
+      return transitionDefenseStage(current, event) ?? current;
   }
 }

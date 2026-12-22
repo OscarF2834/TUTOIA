@@ -2,6 +2,7 @@ import { Check, Loader2, Mic, RotateCcw, Square, Trash2 } from "lucide-react";
 import type { AuraV2Stage } from "@/domain/models/auraV2";
 import { AuraV2TranscriptPanel } from "./AuraV2TranscriptPanel";
 import type { AuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
+import type { AuraV2TurnEvaluation } from "@/presentation/hooks/useAuraV2TurnEvaluation";
 import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture";
 
 export interface AuraV2CapturePanelProps {
@@ -14,6 +15,7 @@ export interface AuraV2CapturePanelProps {
   silenceCountdownMs: number | null;
   capturedClip: OralCapturedClip | null;
   transcription: AuraV2Transcription;
+  turn: AuraV2TurnEvaluation;
   captureError: string | null;
   onStartCapture: () => void;
   onFinishCapture: () => void;
@@ -39,6 +41,7 @@ export function AuraV2CapturePanel({
   silenceCountdownMs,
   capturedClip,
   transcription,
+  turn,
   captureError,
   onStartCapture,
   onFinishCapture,
@@ -125,8 +128,27 @@ export function AuraV2CapturePanel({
     );
   }
 
+  if (stage === "DEFENSE_EVALUATING_TURN") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="mt-4 flex flex-col items-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-950/25 px-4 py-3 text-xs text-cyan-100"
+      >
+        <div className="inline-flex items-center gap-2 font-medium">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300" aria-hidden="true" />
+          <span>AURA está analizando tu respuesta…</span>
+        </div>
+        <p className="text-[11px] text-slate-300">
+          Espera un momento mientras preparamos el siguiente paso de tu sustentación.
+        </p>
+      </div>
+    );
+  }
+
   if (stage === "DEFENSE_ANSWER_CAPTURED" && capturedClip) {
     const sizeKb = Math.max(1, Math.round(capturedClip.sizeBytes / 1024));
+    const actionsLocked = isAuraSpeaking || turn.isBusy || transcription.value.status === "pending";
     return (
       <div className="mt-4 flex flex-col items-center gap-3 rounded-xl border border-cyan-400/25 bg-slate-950/55 px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center justify-center gap-2 text-emerald-200">
@@ -134,21 +156,22 @@ export function AuraV2CapturePanel({
           <span>Tu grabación ({formatTimer(capturedClip.durationSeconds)} · {sizeKb} KB)</span>
         </div>
         <audio controls aria-label="Escuchar mi respuesta" src={capturedClip.playbackUrl} className="h-9 w-full max-w-sm" />
-        <AuraV2TranscriptPanel transcription={transcription} disabled={isAuraSpeaking} />
+        <AuraV2TranscriptPanel transcription={transcription} turn={turn} disabled={isAuraSpeaking} />
         <div className="flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
-            disabled={isAuraSpeaking}
+            disabled={actionsLocked}
             onClick={onRepeatCapture}
-            className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/45 bg-cyan-500/15 px-4 py-1.5 font-medium text-cyan-50 transition hover:bg-cyan-400/25 disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/45 bg-cyan-500/15 px-4 py-1.5 font-medium text-cyan-50 transition hover:bg-cyan-400/25 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Repetir grabación</span>
           </button>
           <button
             type="button"
+            disabled={actionsLocked}
             onClick={onDiscardCapture}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/60 bg-slate-900/60 px-3.5 py-1.5 text-slate-300 transition hover:border-rose-400/50 hover:text-rose-200"
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/60 bg-slate-900/60 px-3.5 py-1.5 text-slate-300 transition hover:border-rose-400/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Descartar</span>

@@ -48,6 +48,8 @@ export type AuraV2Stage =
   | "DEFENSE_LISTENING"
   | "DEFENSE_PROCESSING_AUDIO"
   | "DEFENSE_ANSWER_CAPTURED"
+  | "DEFENSE_EVALUATING_TURN"
+  | "DEFENSE_COMPLETED"
   | "DEFENSE_ERROR";
 
 export interface AuraV2ActiveQuestion {
@@ -172,4 +174,30 @@ export interface AuraV2TranscriptionRequest {
   readonly isFollowUp: boolean;
   readonly audio: Blob;
   readonly filename: string;
+}
+
+export type AuraV2TurnDecision = "FOLLOW_UP" | "NEXT_QUESTION" | "COMPLETED";
+
+/** Respuesta ya transcrita; el audio no se vuelve a enviar ni a transcribir. */
+export interface AuraV2TurnRequest {
+  readonly sessionId: string;
+  readonly questionIndex: number;
+  readonly isFollowUp: boolean;
+  readonly transcriptText: string;
+  readonly idempotencyKey: string;
+}
+
+/**
+ * Resultado público mínimo de un turno. Deliberadamente NO incluye calificaciones,
+ * criterios ni retroalimentación parcial: AURA no revela resultados durante la conversación.
+ */
+export interface AuraV2TurnResult {
+  readonly sessionId: string;
+  readonly state: string;
+  readonly decision: AuraV2TurnDecision;
+  readonly currentQuestionIndex: number;
+  readonly totalQuestions: number;
+  readonly maxFollowUpsPerQuestion: number;
+  readonly activeQuestion: AuraV2ActiveQuestion | null;
+  readonly idempotentReused: boolean;
 }
