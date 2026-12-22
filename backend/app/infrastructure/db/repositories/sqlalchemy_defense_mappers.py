@@ -63,6 +63,8 @@ def map_turn_from_model(model: DefenseTurnModel) -> DefenseTurn:
     evaluation = TurnRubricEvaluation(
         weighted_score=float(rubric_data["weighted_score"]),
         criteria=[CriterionScoreDetail(**c) for c in rubric_data["criteria"]],
+        strengths=list(rubric_data.get("strengths") or []),
+        improvements=list(rubric_data.get("improvements") or []),
     )
     return DefenseTurn(
         id=model.id,

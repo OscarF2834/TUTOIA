@@ -1,4 +1,4 @@
-"""Caso de uso: síntesis TTS V2 autorizada por session_id leyendo la pregunta desde BD."""
+"""Caso de uso: síntesis TTS V2 autorizada por session_id leyendo textos desde BD."""
 import asyncio
 from collections.abc import Callable
 import time
@@ -12,6 +12,7 @@ from app.application.use_cases.synthesize_v2_speech import (
 from app.domain.entities.defense_enums import DefenseStateStatus
 from app.domain.exceptions.aura_v2_exceptions import InvalidV2ScriptParamsError
 from app.domain.exceptions.defense_exceptions import (
+    DefenseSessionNotCompletedError,
     DefenseSessionNotFoundError,
     InvalidDefenseStateTransitionError,
 )
@@ -26,7 +27,7 @@ MAX_SESSION_SPEECH_CHARS = 900
 
 
 class SynthesizeV2SessionSpeechUseCase:
-    """Sintetiza únicamente la pregunta activa persistida en BD para una sesión V2."""
+    """Sintetiza únicamente textos autorizados y persistidos en BD para una sesión V2."""
 
     def __init__(
         self,
@@ -42,44 +43,33 @@ class SynthesizeV2SessionSpeechUseCase:
         self._normalizer = text_normalizer
         self._max_audio_bytes = max_audio_bytes
 
-    async def execute_async(
-        self,
-        session_id: UUID,
-        client_key: str,
-    ) -> SynthesizeV2SpeechResult:
-        """Valida cuota y propiedad V2, lee la pregunta activa desde BD y sintetiza audio."""
-        started = time.perf_counter()
-        self._rate_limiter.check_and_record(client_key)
-
+    def _load_v2_session(self, session_id: UUID):
         session = self._defense_repo.get_session(session_id)
         if session is None or session.experience_version != V2_EXPERIENCE_VERSION:
             raise DefenseSessionNotFoundError(
                 message=f"No existe la sesión de sustentación V2 '{session_id}'.",
                 context={"session_id": str(session_id)},
             )
-        if (
-            session.state in (DefenseStateStatus.PREPARING, DefenseStateStatus.COMPLETED)
-            or not session.planned_questions
-        ):
-            raise InvalidDefenseStateTransitionError(
-                message="La sesión V2 no se encuentra en un estado válido para sintetizar la pregunta activa.",
-                context={"session_id": str(session_id), "state": session.state.value},
-            )
+        return session
 
-        turns = self._defense_repo.list_turns(session_id)
-        raw_text = session.active_prompt_text(turns)
+    async def _synthesize_authorized_text_async(
+        self,
+        raw_text: str,
+        script_tag: str,
+        session_id: UUID,
+        started: float,
+    ) -> SynthesizeV2SpeechResult:
         spoken_text = self._normalizer(raw_text).strip()
         if not spoken_text or len(spoken_text) > MAX_SESSION_SPEECH_CHARS:
             raise InvalidV2ScriptParamsError(
-                message="La pregunta activa normalizada excede el límite permitido para síntesis de voz.",
+                message="El texto autorizado normalizado excede el límite permitido para síntesis de voz.",
                 context={
                     "session_id": str(session_id),
+                    "script_id": script_tag,
                     "max_normalized_chars": MAX_SESSION_SPEECH_CHARS,
                     "actual_chars": len(spoken_text),
                 },
             )
-        script_tag = f"SESSION_Q{session.current_question_index + 1}"
-
         try:
             tts_async = getattr(self._tts_port, "synthesize_async", None)
             if callable(tts_async):
@@ -108,4 +98,55 @@ class SynthesizeV2SessionSpeechUseCase:
             model_used=synthesized.model_used,
             fallback_reason=synthesized.fallback_reason,
             latency_ms=latency_ms,
+        )
+
+    async def execute_async(
+        self,
+        session_id: UUID,
+        client_key: str,
+    ) -> SynthesizeV2SpeechResult:
+        """Valida cuota y propiedad V2, lee la pregunta activa desde BD y sintetiza audio."""
+        started = time.perf_counter()
+        self._rate_limiter.check_and_record(client_key)
+        session = self._load_v2_session(session_id)
+        if (
+            session.state in (DefenseStateStatus.PREPARING, DefenseStateStatus.COMPLETED)
+            or not session.planned_questions
+        ):
+            raise InvalidDefenseStateTransitionError(
+                message="La sesión V2 no se encuentra en un estado válido para sintetizar la pregunta activa.",
+                context={"session_id": str(session_id), "state": session.state.value},
+            )
+        turns = self._defense_repo.list_turns(session_id)
+        raw_text = session.active_prompt_text(turns)
+        return await self._synthesize_authorized_text_async(
+            raw_text=raw_text,
+            script_tag=f"SESSION_Q{session.current_question_index + 1}",
+            session_id=session_id,
+            started=started,
+        )
+
+    async def execute_closing_async(
+        self,
+        session_id: UUID,
+        client_key: str,
+    ) -> SynthesizeV2SpeechResult:
+        """Sintetiza exclusivamente el mensaje de cierre persistido de una sesión V2 finalizada."""
+        started = time.perf_counter()
+        self._rate_limiter.check_and_record(client_key)
+        session = self._load_v2_session(session_id)
+        if (
+            session.state != DefenseStateStatus.COMPLETED
+            or session.final_summary is None
+            or not session.final_summary.closing_message.strip()
+        ):
+            raise DefenseSessionNotCompletedError(
+                message="La sesión V2 aún no tiene un mensaje de cierre finalizado para locutar.",
+                context={"session_id": str(session_id), "state": session.state.value},
+            )
+        return await self._synthesize_authorized_text_async(
+            raw_text=session.final_summary.closing_message,
+            script_tag="SESSION_CLOSING",
+            session_id=session_id,
+            started=started,
         )

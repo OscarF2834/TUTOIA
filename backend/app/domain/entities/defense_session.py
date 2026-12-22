@@ -1,5 +1,5 @@
 """Entidades DefenseSession, DefenseTurn y agregados de sustentación."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import re
 import unicodedata
@@ -84,6 +84,8 @@ class TurnRubricEvaluation:
 
     weighted_score: float
     criteria: list[CriterionScoreDetail]
+    strengths: list[str] = field(default_factory=list)
+    improvements: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

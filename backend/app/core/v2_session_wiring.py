@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
 from app.application.observers.event_bus import InMemoryEventBus
 from app.application.use_cases.create_v2_defense_session import CreateV2DefenseSessionUseCase
+from app.application.use_cases.get_v2_defense_results import GetV2DefenseResultsUseCase
 from app.application.use_cases.get_v2_defense_session import GetV2DefenseSessionUseCase
 from app.application.use_cases.submit_v2_defense_turn import SubmitV2DefenseTurnUseCase
 from app.application.use_cases.synthesize_v2_session_speech import (
@@ -173,5 +174,9 @@ def build_aura_v2_session_facade(
             min_words=min_words,
             turn_evaluation_ttl_seconds=turn_evaluation_ttl_seconds,
             heartbeat_fn=turn_heartbeat_fn,
+        ),
+        get_results_uc=GetV2DefenseResultsUseCase(
+            defense_repo=defense_repo,
+            rubric_provider=rubric_provider,
         ),
     )

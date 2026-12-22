@@ -71,7 +71,11 @@ def build_v2_session_view(
 ) -> V2DefenseSessionView:
     """Proyecta una DefenseSession V2 a su vista pública sin exponer preguntas futuras."""
     active_question: V2PublicActiveQuestion | None = None
-    if session.planned_questions and 0 <= session.current_question_index < len(session.planned_questions):
+    if (
+        session.state != DefenseStateStatus.COMPLETED
+        and session.planned_questions
+        and 0 <= session.current_question_index < len(session.planned_questions)
+    ):
         current_q = session.current_question()
         active_question = V2PublicActiveQuestion(
             index=current_q.index,

@@ -3,6 +3,7 @@ from typing import BinaryIO
 from uuid import UUID
 
 from app.application.dto.aura_v2_dtos import SynthesizeV2SpeechResult
+from app.application.dto.aura_v2_results_dtos import V2DefenseResultsView
 from app.application.dto.aura_v2_session_dtos import (
     CreateV2DefenseSessionCommand,
     V2DefenseSessionView,
@@ -12,6 +13,7 @@ from app.application.dto.aura_v2_turn_dtos import (
     V2TurnSubmissionView,
 )
 from app.application.use_cases.create_v2_defense_session import CreateV2DefenseSessionUseCase
+from app.application.use_cases.get_v2_defense_results import GetV2DefenseResultsUseCase
 from app.application.use_cases.get_v2_defense_session import GetV2DefenseSessionUseCase
 from app.application.use_cases.submit_v2_defense_turn import SubmitV2DefenseTurnUseCase
 from app.application.use_cases.synthesize_v2_session_speech import (
@@ -30,12 +32,26 @@ class AuraV2SessionFacade:
         speech_uc: SynthesizeV2SessionSpeechUseCase,
         transcribe_uc: TranscribeV2AnswerUseCase,
         submit_turn_uc: SubmitV2DefenseTurnUseCase,
+        get_results_uc: GetV2DefenseResultsUseCase,
     ) -> None:
         self._create_uc = create_uc
         self._get_uc = get_uc
         self._speech_uc = speech_uc
         self._transcribe_uc = transcribe_uc
         self._submit_turn_uc = submit_turn_uc
+        self._get_results_uc = get_results_uc
+
+    def get_results(self, session_id: UUID) -> V2DefenseResultsView:
+        """Consulta en solo lectura los resultados finales consolidados de una sesión V2."""
+        return self._get_results_uc.execute(session_id)
+
+    async def synthesize_closing_speech_async(
+        self,
+        session_id: UUID,
+        client_key: str,
+    ) -> SynthesizeV2SpeechResult:
+        """Sintetiza el mensaje de cierre persistido de una sesión V2 completada."""
+        return await self._speech_uc.execute_closing_async(session_id, client_key)
 
     def submit_turn(self, cmd: SubmitV2TurnCommand) -> V2TurnSubmissionView:
         """Evalúa una respuesta textual transcrita y avanza el estado de la sesión V2."""

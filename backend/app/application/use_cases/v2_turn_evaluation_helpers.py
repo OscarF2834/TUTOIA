@@ -1,8 +1,10 @@
 """Funciones auxiliares puras para validar puntajes, aplicar decisiones y publicar eventos V2."""
+from dataclasses import replace
 from datetime import datetime, timezone
 import math
 from uuid import uuid4
 
+from app.application.dto.aura_v2_results_dtos import deduplicate_feedback_items
 from app.application.dto.aura_v2_turn_dtos import SubmitV2TurnCommand
 from app.application.observers.event_bus import InMemoryEventBus
 from app.application.use_cases.submit_defense_turn import SubmitDefenseTurnUseCase
@@ -163,7 +165,12 @@ def build_and_apply_v2_turn_decision(
         aura_question_text=asked_text,
         student_transcript=clean_transcript,
         input_mode=cmd.input_mode,
-        rubric_scores=TurnRubricEvaluation(weighted_score=weighted_score, criteria=criteria_details),
+        rubric_scores=TurnRubricEvaluation(
+            weighted_score=weighted_score,
+            criteria=criteria_details,
+            strengths=deduplicate_feedback_items([list(eval_result.strengths)]),
+            improvements=deduplicate_feedback_items([list(eval_result.improvements)]),
+        ),
         turn_feedback=eval_result.turn_feedback.strip(),
         needs_follow_up=needs_follow_up,
         latency_ms=max(0, int(eval_result.latency_ms)),
@@ -179,12 +186,21 @@ def build_and_apply_v2_turn_decision(
     elif session.current_question_index + 1 < len(session.planned_questions):
         session.advance_to_next_question(eval_result.transition_message)
     else:
-        overall_score, summary = SubmitDefenseTurnUseCase._build_final_summary(
+        overall_score, raw_summary = SubmitDefenseTurnUseCase._build_final_summary(
             all_turns,
             eval_result,
             rubric,
             project.formatted_authors_greeting(),
             project.is_team(),
+        )
+        summary = replace(
+            raw_summary,
+            strengths=deduplicate_feedback_items(
+                [*[t.rubric_scores.strengths for t in all_turns], list(eval_result.strengths)]
+            ),
+            improvements=deduplicate_feedback_items(
+                [*[t.rubric_scores.improvements for t in all_turns], list(eval_result.improvements)]
+            ),
         )
         session.complete(overall_score=overall_score, summary=summary, completed_at=now)
     return turn, all_turns

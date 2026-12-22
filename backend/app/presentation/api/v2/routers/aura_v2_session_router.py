@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile, status
 
+from app.application.dto.aura_v2_dtos import SynthesizeV2SpeechResult
 from app.application.dto.aura_v2_session_dtos import CreateV2DefenseSessionCommand
 from app.application.dto.aura_v2_turn_dtos import SubmitV2TurnCommand
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
@@ -10,6 +11,9 @@ from app.application.use_cases.transcribe_v2_answer import V2AnswerTranscript
 from app.domain.entities.defense_enums import InputMode, JuryProfile
 from app.domain.exceptions.defense_exceptions import InvalidDefenseStateTransitionError
 from app.presentation.api.dependencies import get_aura_v2_session_facade
+from app.presentation.api.v2.schemas.aura_v2_results_http_schemas import (
+    V2DefenseResultsResponseSchema,
+)
 from app.presentation.api.v2.schemas.aura_v2_session_http_schemas import (
     CreateV2DefenseSessionRequestSchema,
     V2DefenseSessionResponseSchema,
@@ -72,6 +76,22 @@ def get_v2_defense_session(
     return V2DefenseSessionResponseSchema.from_view(facade.get_session(session_id))
 
 
+def _build_speech_response(result: SynthesizeV2SpeechResult) -> Response:
+    headers = {
+        "X-Tutoia-V2-Script-Id": result.script_id,
+        "X-Tutoia-Tts-Model": result.model_used,
+        "X-Tutoia-Tts-Latency-Ms": str(result.latency_ms),
+        "Cache-Control": "no-store",
+        "Access-Control-Expose-Headers": (
+            "X-Tutoia-V2-Script-Id, X-Tutoia-Tts-Model, "
+            "X-Tutoia-Tts-Fallback-Reason, X-Tutoia-Tts-Latency-Ms"
+        ),
+    }
+    if result.fallback_reason:
+        headers["X-Tutoia-Tts-Fallback-Reason"] = result.fallback_reason
+    return Response(content=result.audio_bytes, media_type=result.mime_type, headers=headers)
+
+
 @router.post(
     "/{session_id}/speech",
     status_code=status.HTTP_200_OK,
@@ -87,19 +107,40 @@ async def synthesize_v2_session_speech(
         session_id=session_id,
         client_key=_extract_client_key(request),
     )
-    headers = {
-        "X-Tutoia-V2-Script-Id": result.script_id,
-        "X-Tutoia-Tts-Model": result.model_used,
-        "X-Tutoia-Tts-Latency-Ms": str(result.latency_ms),
-        "Cache-Control": "no-store",
-        "Access-Control-Expose-Headers": (
-            "X-Tutoia-V2-Script-Id, X-Tutoia-Tts-Model, "
-            "X-Tutoia-Tts-Fallback-Reason, X-Tutoia-Tts-Latency-Ms"
-        ),
-    }
-    if result.fallback_reason:
-        headers["X-Tutoia-Tts-Fallback-Reason"] = result.fallback_reason
-    return Response(content=result.audio_bytes, media_type=result.mime_type, headers=headers)
+    return _build_speech_response(result)
+
+
+@router.get(
+    "/{session_id}/results",
+    response_model=V2DefenseResultsResponseSchema,
+    status_code=status.HTTP_200_OK,
+)
+def get_v2_defense_results(
+    session_id: UUID,
+    response: Response,
+    facade: AuraV2SessionFacade = Depends(get_aura_v2_session_facade),
+) -> V2DefenseResultsResponseSchema:
+    """Devuelve en solo lectura los resultados finales consolidados de una sesión V2 completada."""
+    response.headers["Cache-Control"] = "no-store"
+    return V2DefenseResultsResponseSchema.from_view(facade.get_results(session_id))
+
+
+@router.post(
+    "/{session_id}/results/speech",
+    status_code=status.HTTP_200_OK,
+    responses={200: {"content": {"audio/mpeg": {}}}},
+)
+async def synthesize_v2_closing_speech(
+    session_id: UUID,
+    request: Request,
+    facade: AuraV2SessionFacade = Depends(get_aura_v2_session_facade),
+) -> Response:
+    """Sintetiza exclusivamente el mensaje de cierre persistido de una sesión V2 completada."""
+    result = await facade.synthesize_closing_speech_async(
+        session_id=session_id,
+        client_key=_extract_client_key(request),
+    )
+    return _build_speech_response(result)
 
 
 @router.post("/{session_id}/transcriptions", response_model=V2AnswerTranscript)
