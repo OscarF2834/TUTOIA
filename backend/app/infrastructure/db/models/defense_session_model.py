@@ -69,3 +69,9 @@ class DefenseSessionModel(Base):
         default="",
         server_default="",
     )
+    evaluating_lock_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evaluating_lock_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    evaluating_previous_state: Mapped[str | None] = mapped_column(String(30), nullable=True)

@@ -14,6 +14,13 @@ from app.infrastructure.db.repositories.sqlalchemy_defense_mappers import (
     map_session_from_model,
     map_turn_from_model,
 )
+from app.infrastructure.db.repositories.sqlalchemy_v2_turn_lock_ops import (
+    claim_v2_turn_evaluation,
+    finalize_v2_turn_evaluation,
+    release_stale_v2_turn_claim,
+    release_v2_turn_claim,
+    touch_v2_turn_lock,
+)
 
 
 class SqlAlchemyDefenseRepository:
@@ -116,43 +123,49 @@ class SqlAlchemyDefenseRepository:
         self,
         session_id: UUID,
         expected_question_index: int,
+        expected_is_follow_up: bool,
+        lock_token: str,
+        locked_at: datetime,
     ) -> str | None:
-        row = (
-            self._session.query(DefenseSessionModel.state)
-            .filter(
-                DefenseSessionModel.id == session_id,
-                DefenseSessionModel.experience_version == "v2",
-                DefenseSessionModel.current_question_index == expected_question_index,
-                DefenseSessionModel.state.in_(
-                    (
-                        DefenseStateStatus.AURA_SPEAKING.value,
-                        DefenseStateStatus.LISTENING_STUDENT.value,
-                    )
-                ),
-            )
-            .first()
+        return claim_v2_turn_evaluation(
+            self._session,
+            session_id,
+            expected_question_index,
+            expected_is_follow_up,
+            lock_token,
+            locked_at,
         )
-        if row is None:
-            return None
-        prev_state = str(row[0])
-        updated = (
-            self._session.query(DefenseSessionModel)
-            .filter(
-                DefenseSessionModel.id == session_id,
-                DefenseSessionModel.experience_version == "v2",
-                DefenseSessionModel.current_question_index == expected_question_index,
-                DefenseSessionModel.state == prev_state,
-            )
-            .update({"state": DefenseStateStatus.EVALUATING_TURN.value}, synchronize_session=False)
-        )
-        return prev_state if updated and updated > 0 else None
 
-    def release_turn_evaluation_claim(self, session_id: UUID, restore_state: str) -> None:
-        self._session.query(DefenseSessionModel).filter(
-            DefenseSessionModel.id == session_id,
-            DefenseSessionModel.experience_version == "v2",
-            DefenseSessionModel.state == DefenseStateStatus.EVALUATING_TURN.value,
-        ).update({"state": restore_state}, synchronize_session=False)
+    def release_stale_turn_evaluation_claim(
+        self,
+        session_id: UUID,
+        stale_before: datetime,
+    ) -> bool:
+        return release_stale_v2_turn_claim(self._session, session_id, stale_before)
+
+    def touch_turn_evaluation_reservation(
+        self,
+        session_id: UUID,
+        lock_token: str,
+        refreshed_at: datetime,
+    ) -> bool:
+        return touch_v2_turn_lock(self._session, session_id, lock_token, refreshed_at)
+
+    def finalize_turn_evaluation(
+        self,
+        defense_session: DefenseSession,
+        turn: DefenseTurn,
+        lock_token: str,
+    ) -> bool:
+        return finalize_v2_turn_evaluation(self._session, defense_session, turn, lock_token)
+
+    def release_turn_evaluation_claim(
+        self,
+        session_id: UUID,
+        lock_token: str,
+        restore_state: str,
+    ) -> bool:
+        return release_v2_turn_claim(self._session, session_id, lock_token, restore_state)
 
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         model = self._session.get(DefenseSessionModel, session_id)

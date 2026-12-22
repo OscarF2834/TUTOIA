@@ -51,6 +51,9 @@ def map_session_from_model(model: DefenseSessionModel) -> DefenseSession:
         idempotency_key=model.idempotency_key,
         ai_fallback_used=bool(model.ai_fallback_used),
         planning_model_used=model.planning_model_used or "",
+        evaluating_lock_token=model.evaluating_lock_token,
+        evaluating_lock_heartbeat_at=model.evaluating_lock_heartbeat_at,
+        evaluating_previous_state=model.evaluating_previous_state,
     )
 
 

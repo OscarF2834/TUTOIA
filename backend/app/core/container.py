@@ -32,10 +32,17 @@ from app.core.v1_adapter_builders import (
 from app.core.v2_container_wiring import (
     build_aura_v2_facade,
     build_aura_v2_session_facade,
+    build_v2_dialog_adapter,
     build_v2_rate_limiter,
     build_v2_session_planner,
     build_v2_tts_adapter,
     close_v2_tts_resources,
+)
+from app.infrastructure.adapters.fallback_defense_dialog_adapter import (
+    FallbackDefenseDialogAdapter,
+)
+from app.infrastructure.adapters.heuristic_defense_dialog_adapter import (
+    HeuristicDefenseDialogAdapter,
 )
 from app.domain.ports.acta_builder_port import ActaBuilderFactoryPort
 from app.domain.ports.ai_fdc_analyzer_port import AiFdcAnalyzerPort
@@ -81,6 +88,7 @@ class Container:
         v2_tts_adapter: SpeechTtsPort | None = None,
         v2_rate_limiter: V2RateLimiterPort | None = None,
         v2_session_planner: V2SessionPlannerPort | None = None,
+        v2_dialog_adapter: DefenseAiDialogPort | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine or build_engine(settings.DATABASE_URL)
@@ -107,6 +115,15 @@ class Container:
         self.v2_tts_adapter: SpeechTtsPort = build_v2_tts_adapter(settings, v2_tts_adapter)
         self.v2_rate_limiter: V2RateLimiterPort = build_v2_rate_limiter(settings, v2_rate_limiter)
         self.v2_session_planner: V2SessionPlannerPort = build_v2_session_planner(settings, v2_session_planner)
+        if v2_dialog_adapter is not None:
+            self.v2_dialog_adapter: DefenseAiDialogPort = v2_dialog_adapter
+        elif dialog_adapter is not None and not isinstance(
+            dialog_adapter,
+            (FallbackDefenseDialogAdapter, HeuristicDefenseDialogAdapter),
+        ):
+            self.v2_dialog_adapter = dialog_adapter
+        else:
+            self.v2_dialog_adapter = build_v2_dialog_adapter(settings)
 
     @staticmethod
     def _build_dialog_adapter(
@@ -254,7 +271,7 @@ class Container:
             session,
             rubric_provider=self.rubric_provider,
             planner_port=self.v2_session_planner,
-            dialog_port=self.dialog_adapter,
+            dialog_port=self.v2_dialog_adapter,
             stt_port=self.stt_adapter,
             max_audio_bytes=self.settings.defense_max_audio_bytes,
             min_words=self.settings.DEFENSE_MIN_WORDS,
@@ -263,5 +280,6 @@ class Container:
             event_bus=self.event_bus,
             default_max_follow_ups=self.settings.V2_MAX_FOLLOW_UPS_PER_QUESTION,
             preparing_ttl_seconds=self.settings.V2_SESSION_PREPARING_TTL_SECONDS,
+            turn_evaluation_ttl_seconds=self.settings.V2_TURN_EVALUATION_TTL_SECONDS,
             session_factory=self.session_factory,
         )

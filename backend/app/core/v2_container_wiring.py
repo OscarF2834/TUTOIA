@@ -10,6 +10,7 @@ from app.core.settings import Settings
 from app.core.v2_session_wiring import (  # noqa: F401
     _make_preparing_heartbeat,
     build_aura_v2_session_facade,
+    build_v2_dialog_adapter,
     build_v2_session_planner,
 )
 from app.domain.ports.aura_v2_ports import V2RateLimiterPort

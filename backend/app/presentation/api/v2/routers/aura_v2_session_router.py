@@ -8,6 +8,7 @@ from app.application.dto.aura_v2_turn_dtos import SubmitV2TurnCommand
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
 from app.application.use_cases.transcribe_v2_answer import V2AnswerTranscript
 from app.domain.entities.defense_enums import InputMode, JuryProfile
+from app.domain.exceptions.defense_exceptions import InvalidDefenseStateTransitionError
 from app.presentation.api.dependencies import get_aura_v2_session_facade
 from app.presentation.api.v2.schemas.aura_v2_session_http_schemas import (
     CreateV2DefenseSessionRequestSchema,
@@ -136,9 +137,18 @@ def submit_v2_defense_turn(
     facade: AuraV2SessionFacade = Depends(get_aura_v2_session_facade),
 ) -> V2TurnSubmissionResponseSchema:
     """Evalúa la respuesta textual previamente transcrita y decide el siguiente paso V2."""
-    resolved_key = body.idempotency_key or (
-        idempotency_key_header.strip() if idempotency_key_header and idempotency_key_header.strip() else None
+    body_key = body.idempotency_key.strip() if body.idempotency_key and body.idempotency_key.strip() else None
+    header_key = (
+        idempotency_key_header.strip()
+        if idempotency_key_header and idempotency_key_header.strip()
+        else None
     )
+    if body_key and header_key and body_key != header_key:
+        raise InvalidDefenseStateTransitionError(
+            message="La cabecera Idempotency-Key no coincide con idempotency_key del cuerpo.",
+            context={"session_id": str(session_id)},
+        )
+    resolved_key = body_key or header_key
     view = facade.submit_turn(
         SubmitV2TurnCommand(
             session_id=session_id,

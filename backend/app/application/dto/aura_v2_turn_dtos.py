@@ -88,21 +88,45 @@ class V2TurnSubmissionView:
 def resolve_turn_decision(
     session: DefenseSession,
     turn: DefenseTurn,
-    all_turns: list[DefenseTurn],
+    _all_turns: list[DefenseTurn],
 ) -> V2TurnDecision:
     """Determina determinísticamente la decisión conversacional de un turno persistido."""
     if turn.needs_follow_up:
         return "FOLLOW_UP"
-    is_last_recorded = bool(all_turns) and turn.turn_number == all_turns[-1].turn_number
-    if session.state == DefenseStateStatus.COMPLETED and is_last_recorded:
-        return "COMPLETED"
-    if (
-        session.completed_at is not None
-        and turn.question_index >= max(0, len(session.planned_questions) - 1)
-        and is_last_recorded
-    ):
+    if turn.question_index >= max(0, len(session.planned_questions) - 1):
         return "COMPLETED"
     return "NEXT_QUESTION"
+
+
+def _build_historical_active_question(
+    session: DefenseSession,
+    turn: DefenseTurn,
+    next_turn: DefenseTurn | None,
+    decision: V2TurnDecision,
+) -> tuple[DefenseStateStatus, int, V2PublicActiveQuestion | None]:
+    if decision == "COMPLETED":
+        return DefenseStateStatus.COMPLETED, turn.question_index, None
+    target_idx = turn.question_index if decision == "FOLLOW_UP" else turn.question_index + 1
+    is_fu = decision == "FOLLOW_UP"
+    if not 0 <= target_idx < len(session.planned_questions):
+        return DefenseStateStatus.AURA_SPEAKING, target_idx, None
+    target_q = session.planned_questions[target_idx]
+    prompt_text = (
+        next_turn.aura_question_text
+        if next_turn is not None
+        else (target_q.pending_follow_up_text if is_fu and target_q.pending_follow_up_text else target_q.question_text)
+    )
+    return (
+        DefenseStateStatus.AURA_SPEAKING,
+        target_idx,
+        V2PublicActiveQuestion(
+            index=target_q.index,
+            thematic_axis=target_q.thematic_axis,
+            question_text=prompt_text,
+            source_section=target_q.source_section,
+            is_follow_up=is_fu,
+        ),
+    )
 
 
 def build_v2_turn_submission_view(
@@ -115,24 +139,44 @@ def build_v2_turn_submission_view(
 ) -> V2TurnSubmissionView:
     """Proyecta un turno V2 sin exponer preguntas futuras ni criterios internos de respuesta."""
     decision = resolve_turn_decision(session, turn, all_turns)
-    active_question: V2PublicActiveQuestion | None = None
-    if (
-        session.state != DefenseStateStatus.COMPLETED
-        and session.planned_questions
-        and 0 <= session.current_question_index < len(session.planned_questions)
-    ):
-        current_q = session.current_question()
-        active_question = V2PublicActiveQuestion(
-            index=current_q.index,
-            thematic_axis=current_q.thematic_axis,
-            question_text=session.active_prompt_text(all_turns),
-            source_section=current_q.source_section,
-            is_follow_up=session.is_current_prompt_follow_up(all_turns),
+    is_latest = not all_turns or turn.turn_number == all_turns[-1].turn_number
+
+    if is_latest:
+        view_state = session.state
+        view_q_idx = session.current_question_index
+        active_question: V2PublicActiveQuestion | None = None
+        if (
+            session.state != DefenseStateStatus.COMPLETED
+            and session.planned_questions
+            and 0 <= session.current_question_index < len(session.planned_questions)
+        ):
+            current_q = session.current_question()
+            active_question = V2PublicActiveQuestion(
+                index=current_q.index,
+                thematic_axis=current_q.thematic_axis,
+                question_text=session.active_prompt_text(all_turns),
+                source_section=current_q.source_section,
+                is_follow_up=session.is_current_prompt_follow_up(all_turns),
+            )
+        follow_ups_used = session.follow_up_count_for_current_question(all_turns)
+    else:
+        turns_up_to = [t for t in all_turns if t.turn_number <= turn.turn_number]
+        next_turn = next((t for t in all_turns if t.turn_number == turn.turn_number + 1), None)
+        view_state, view_q_idx, active_question = _build_historical_active_question(
+            session,
+            turn,
+            next_turn,
+            decision,
+        )
+        follow_ups_used = (
+            sum(1 for t in turns_up_to if t.question_index == view_q_idx and t.is_follow_up)
+            if decision == "FOLLOW_UP"
+            else 0
         )
 
     final_summary_view: V2FinalSummaryView | None = None
     overall_score: float | None = None
-    if session.state == DefenseStateStatus.COMPLETED and session.final_summary is not None:
+    if view_state == DefenseStateStatus.COMPLETED and session.final_summary is not None:
         fs: FinalDefenseSummary = session.final_summary
         overall_score = session.overall_score
         final_summary_view = V2FinalSummaryView(
@@ -144,12 +188,11 @@ def build_v2_turn_submission_view(
             human_in_the_loop_notice=fs.human_in_the_loop_notice,
         )
 
-    follow_ups_used = session.follow_up_count_for_current_question(all_turns)
     return V2TurnSubmissionView(
         session_id=session.id,
-        state=session.state,
+        state=view_state,
         decision=decision,
-        current_question_index=session.current_question_index,
+        current_question_index=view_q_idx,
         total_questions=len(session.planned_questions),
         max_follow_ups_per_question=session.max_follow_ups_per_question,
         follow_ups_used_on_question=follow_ups_used,

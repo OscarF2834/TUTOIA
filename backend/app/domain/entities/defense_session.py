@@ -141,6 +141,9 @@ class DefenseSession:
     idempotency_key: str | None = None
     ai_fallback_used: bool = False
     planning_model_used: str = ""
+    evaluating_lock_token: str | None = None
+    evaluating_lock_heartbeat_at: datetime | None = None
+    evaluating_previous_state: str | None = None
 
     def mark_questions_ready(self, questions: list[PlannedQuestion], vocabulary: list[str]) -> None:
         resolve_defense_state(self.state).on_questions_ready(self)

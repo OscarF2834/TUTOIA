@@ -1,4 +1,4 @@
-"""Funciones auxiliares puras para validar puntajes, aplicar decisiones y publicar eventos de turnos V2."""
+"""Funciones auxiliares puras para validar puntajes, aplicar decisiones y publicar eventos V2."""
 from datetime import datetime, timezone
 import math
 from uuid import uuid4
@@ -18,8 +18,37 @@ from app.domain.events.defense_events import (
     DefenseSessionCompletedEvent,
     DefenseTurnEvaluatedEvent,
 )
-from app.domain.exceptions.fdc_exceptions import AiResponseValidationError
+from app.domain.exceptions.defense_exceptions import InvalidDefenseStateTransitionError
+from app.domain.exceptions.fdc_exceptions import (
+    AiProviderUnavailableError,
+    AiResponseValidationError,
+)
 from app.domain.ports.defense_ai_ports import DefenseAiDialogPort, TurnEvaluationInput
+
+
+def assert_locked_prompt_matches_command(
+    session: DefenseSession,
+    previous_turns: list[DefenseTurn],
+    cmd: SubmitV2TurnCommand,
+) -> None:
+    """Revalida bajo reserva la identidad exacta de la pregunta o contrapregunta activa."""
+    if not 0 <= cmd.question_index < len(session.planned_questions) or cmd.question_index != session.current_question_index:
+        raise InvalidDefenseStateTransitionError(
+            message="La pregunta activa cambió antes de iniciar la evaluación.",
+            context={"expected": session.current_question_index, "received": cmd.question_index},
+        )
+    if session.is_current_prompt_follow_up(previous_turns) != cmd.is_follow_up:
+        raise InvalidDefenseStateTransitionError(
+            message="El indicador de contrapregunta no coincide con la pregunta activa bajo reserva.",
+            context={"expected_follow_up": not cmd.is_follow_up, "received": cmd.is_follow_up},
+        )
+    if not cmd.is_follow_up and any(
+        t.question_index == cmd.question_index and not t.is_follow_up for t in previous_turns
+    ):
+        raise InvalidDefenseStateTransitionError(
+            message="Ya existe un turno principal registrado para esta pregunta.",
+            context={"session_id": str(session.id), "question_index": cmd.question_index},
+        )
 
 
 def extract_verified_rubric_scores(
@@ -102,6 +131,12 @@ def build_and_apply_v2_turn_decision(
             next_planned_question=next_question,
         )
     )
+    normalized_model = (eval_result.model_used or "").strip().lower()
+    if not normalized_model or normalized_model.startswith("heuristic"):
+        raise AiProviderUnavailableError(
+            message="El evaluador IA no estuvo disponible; no se registraron calificaciones heurísticas y puedes reintentar.",
+            context={"model_used": eval_result.model_used},
+        )
     raw_scores, criteria_details = extract_verified_rubric_scores(
         eval_result.criterion_scores,
         rubric,
@@ -134,7 +169,7 @@ def build_and_apply_v2_turn_decision(
         latency_ms=max(0, int(eval_result.latency_ms)),
         created_at=now,
         idempotency_key=clean_key,
-        ai_fallback_used=eval_result.model_used.startswith("heuristic"),
+        ai_fallback_used=False,
         evaluation_model_used=eval_result.model_used,
     )
     all_turns = [*previous_turns, turn]

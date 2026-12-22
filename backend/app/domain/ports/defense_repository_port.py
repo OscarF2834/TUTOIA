@@ -57,12 +57,39 @@ class DefenseSessionRepositoryPort(Protocol):
         self,
         session_id: UUID,
         expected_question_index: int,
+        expected_is_follow_up: bool,
+        lock_token: str,
+        locked_at: datetime,
     ) -> str | None:
-        """Reclama atómicamente la sesión pasando a EVALUATING_TURN y retorna estado previo."""
+        """Valida identidad exacta y reclama EVALUATING_TURN con token de propiedad."""
+
+    def release_stale_turn_evaluation_claim(
+        self,
+        session_id: UUID,
+        stale_before: datetime,
+    ) -> bool:
+        """Libera atómicamente una reserva EVALUATING_TURN cuyo heartbeat expiró."""
+
+    def touch_turn_evaluation_reservation(
+        self,
+        session_id: UUID,
+        lock_token: str,
+        refreshed_at: datetime,
+    ) -> bool:
+        """Renueva el heartbeat de la reserva solo si el token sigue siendo propietario."""
+
+    def finalize_turn_evaluation(
+        self,
+        session: DefenseSession,
+        turn: DefenseTurn,
+        lock_token: str,
+    ) -> bool:
+        """Actualiza la sesión verificando token antes de insertar el turno evaluado."""
 
     def release_turn_evaluation_claim(
         self,
         session_id: UUID,
+        lock_token: str,
         restore_state: str,
-    ) -> None:
-        """Libera la reserva EVALUATING_TURN si falló el proveedor antes de persistir turno."""
+    ) -> bool:
+        """Libera la reserva EVALUATING_TURN únicamente si el token coincide."""

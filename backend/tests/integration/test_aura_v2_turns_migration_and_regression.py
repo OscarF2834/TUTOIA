@@ -27,14 +27,32 @@ def test_alembic_0005_upgrade_downgrade_and_v1_regression(tmp_path: Path, monkey
     try:
         command.upgrade(cfg, "head")
         engine = create_engine(db_url)
-        cols = {c["name"] for c in inspect(engine).get_columns("defense_turns")}
+        insp = inspect(engine)
+        cols = {c["name"] for c in insp.get_columns("defense_turns")}
         assert {"idempotency_key", "ai_fallback_used", "evaluation_model_used"}.issubset(cols)
+        idx_names = {i["name"] for i in insp.get_indexes("defense_turns")}
+        assert "uq_defense_turns_session_main_question" in idx_names
+        sess_cols = {c["name"] for c in insp.get_columns("defense_sessions")}
+        assert {
+            "evaluating_lock_token",
+            "evaluating_lock_heartbeat_at",
+            "evaluating_previous_state",
+        }.issubset(sess_cols)
         engine.dispose()
 
         command.downgrade(cfg, "0004")
         engine_prev = create_engine(db_url)
-        cols_prev = {c["name"] for c in inspect(engine_prev).get_columns("defense_turns")}
+        insp_prev = inspect(engine_prev)
+        cols_prev = {c["name"] for c in insp_prev.get_columns("defense_turns")}
         assert not {"idempotency_key", "ai_fallback_used", "evaluation_model_used"} & cols_prev
+        idx_prev = {i["name"] for i in insp_prev.get_indexes("defense_turns")}
+        assert "uq_defense_turns_session_main_question" not in idx_prev
+        sess_cols_prev = {c["name"] for c in insp_prev.get_columns("defense_sessions")}
+        assert not {
+            "evaluating_lock_token",
+            "evaluating_lock_heartbeat_at",
+            "evaluating_previous_state",
+        } & sess_cols_prev
         engine_prev.dispose()
         command.upgrade(cfg, "head")
     finally:

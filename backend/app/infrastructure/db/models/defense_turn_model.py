@@ -27,6 +27,14 @@ class DefenseTurnModel(Base):
             sqlite_where=text("idempotency_key IS NOT NULL"),
             postgresql_where=text("idempotency_key IS NOT NULL"),
         ),
+        Index(
+            "uq_defense_turns_session_main_question",
+            "session_id",
+            "question_index",
+            unique=True,
+            sqlite_where=text("is_follow_up = 0"),
+            postgresql_where=text("is_follow_up IS FALSE"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)

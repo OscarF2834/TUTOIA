@@ -81,6 +81,18 @@ def ensure_defense_session_v2_columns(engine: Engine) -> None:
         column_statements.append(
             "ALTER TABLE defense_sessions ADD COLUMN planning_model_used VARCHAR(80) NOT NULL DEFAULT ''"
         )
+    if "evaluating_lock_token" not in existing_columns:
+        column_statements.append(
+            "ALTER TABLE defense_sessions ADD COLUMN evaluating_lock_token VARCHAR(64)"
+        )
+    if "evaluating_lock_heartbeat_at" not in existing_columns:
+        column_statements.append(
+            "ALTER TABLE defense_sessions ADD COLUMN evaluating_lock_heartbeat_at TIMESTAMP"
+        )
+    if "evaluating_previous_state" not in existing_columns:
+        column_statements.append(
+            "ALTER TABLE defense_sessions ADD COLUMN evaluating_previous_state VARCHAR(30)"
+        )
 
     index_statements = [
         "CREATE INDEX IF NOT EXISTS ix_defense_sessions_experience_version "
@@ -123,11 +135,14 @@ def ensure_defense_turn_v2_columns(engine: Engine) -> None:
             "ALTER TABLE defense_turns ADD COLUMN evaluation_model_used VARCHAR(80) NOT NULL DEFAULT ''"
         )
 
+    main_q_predicate = "is_follow_up IS FALSE" if engine.dialect.name == "postgresql" else "is_follow_up = 0"
     index_statements = [
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_turns_session_turn_number "
         "ON defense_turns (session_id, turn_number)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_turns_session_idempotency "
         "ON defense_turns (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_defense_turns_session_main_question "
+        f"ON defense_turns (session_id, question_index) WHERE {main_q_predicate}",
     ]
     with engine.begin() as conn:
         for stmt in column_statements:
