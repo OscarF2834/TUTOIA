@@ -38,6 +38,11 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_QUESTION_SPEECH_ENDED" }
   | { readonly type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE"; readonly reason: string }
   | { readonly type: "DEFENSE_CONTINUE_READING" }
+  | { readonly type: "DEFENSE_CAPTURE_STARTED" }
+  | { readonly type: "DEFENSE_CAPTURE_PROCESSING" }
+  | { readonly type: "DEFENSE_CAPTURE_COMPLETED" }
+  | { readonly type: "DEFENSE_CAPTURE_CANCELLED" }
+  | { readonly type: "DEFENSE_CAPTURE_FAILED"; readonly reason: string }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export interface AuraV2MachineSnapshot {
@@ -64,6 +69,9 @@ const DOCUMENT_STAGES: ReadonlySet<AuraV2Stage> = new Set([
   "PREPARING_DEFENSE",
   "DEFENSE_ACTIVE",
   "DEFENSE_READY_TO_LISTEN",
+  "DEFENSE_LISTENING",
+  "DEFENSE_PROCESSING_AUDIO",
+  "DEFENSE_ANSWER_CAPTURED",
   "DEFENSE_ERROR",
 ]);
 
@@ -75,6 +83,7 @@ export function deriveVisualStateForStage(
   switch (stage) {
     case "WELCOME_PREPARING_SPEECH":
     case "ANALYZING_DOCUMENT":
+    case "DEFENSE_PROCESSING_AUDIO":
       return "analizando";
     case "WELCOME_SPEAKING":
     case "REQUESTING_DOCUMENT":
@@ -85,9 +94,12 @@ export function deriveVisualStateForStage(
     case "AWAITING_READY_CONFIRM":
       if (isSummarySpeaking) return "hablando";
       return isConfirmListening ? "escuchando" : "bienvenida";
+    case "DEFENSE_LISTENING":
+      return "escuchando";
     case "PREPARING_DEFENSE":
       return isSummarySpeaking ? "hablando" : "analizando";
     case "DEFENSE_READY_TO_LISTEN":
+    case "DEFENSE_ANSWER_CAPTURED":
     case "DEFENSE_ERROR":
       return "bienvenida";
     default:
@@ -250,6 +262,30 @@ function transitionDocumentStage(
     case "DEFENSE_CONTINUE_READING":
       return current.stage === "DEFENSE_ACTIVE"
         ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
+        : current;
+    case "DEFENSE_CAPTURE_STARTED":
+      return current.stage === "DEFENSE_READY_TO_LISTEN" || current.stage === "DEFENSE_ANSWER_CAPTURED"
+        ? buildSnapshot("DEFENSE_LISTENING", true, false, null, false)
+        : current;
+    case "DEFENSE_CAPTURE_PROCESSING":
+      return current.stage === "DEFENSE_LISTENING"
+        ? buildSnapshot("DEFENSE_PROCESSING_AUDIO", true, false, null, false)
+        : current;
+    case "DEFENSE_CAPTURE_COMPLETED":
+      return current.stage === "DEFENSE_LISTENING" || current.stage === "DEFENSE_PROCESSING_AUDIO"
+        ? buildSnapshot("DEFENSE_ANSWER_CAPTURED", true, false, null, false)
+        : current;
+    case "DEFENSE_CAPTURE_CANCELLED":
+      return current.stage === "DEFENSE_LISTENING" ||
+        current.stage === "DEFENSE_PROCESSING_AUDIO" ||
+        current.stage === "DEFENSE_ANSWER_CAPTURED"
+        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
+        : current;
+    case "DEFENSE_CAPTURE_FAILED":
+      return current.stage === "DEFENSE_READY_TO_LISTEN" ||
+        current.stage === "DEFENSE_LISTENING" ||
+        current.stage === "DEFENSE_PROCESSING_AUDIO"
+        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, event.reason, false)
         : current;
     case "REQUEST_MORE_TIME":
       return current.stage === "AWAITING_READY_CONFIRM"

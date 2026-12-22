@@ -1,7 +1,9 @@
-import { AlertTriangle, BookOpen, CheckCircle2, Loader2, Mic, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
+import { AlertTriangle, BookOpen, CheckCircle2, Loader2, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
 import type { AuraV2DefenseSession, AuraV2Stage } from "@/domain/models/auraV2";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
+import { AuraV2CapturePanel } from "@/presentation/components/features/v2/AuraV2CapturePanel";
 import type { DefenseAudioIssue } from "@/presentation/hooks/useAuraV2DefenseSession";
+import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture";
 
 export interface AuraV2DefenseStageProps {
   stage: AuraV2Stage;
@@ -10,10 +12,25 @@ export interface AuraV2DefenseStageProps {
   isSpeaking: boolean;
   audioIssue: DefenseAudioIssue;
   lastNotice: string | null;
+  captureState: {
+    hasConsent: boolean;
+    autoStopOnSilence: boolean;
+    elapsedSeconds: number;
+    hasSpoken: boolean;
+    silenceCountdownMs: number | null;
+    capturedClip: OralCapturedClip | null;
+    captureError: string | null;
+  };
   onCancelPreparing: () => void;
   onRetryStart: () => void;
   onReplayQuestion: () => void;
   onContinueReading: () => void;
+  onStartCapture: () => void;
+  onFinishCapture: () => void;
+  onCancelCapture: () => void;
+  onRepeatCapture: () => void;
+  onDiscardCapture: () => void;
+  onToggleAutoSilence: () => void;
   onNewDocument: () => void;
   onBackToWelcome: () => void;
 }
@@ -25,10 +42,17 @@ export function AuraV2DefenseStage({
   isSpeaking,
   audioIssue,
   lastNotice,
+  captureState,
   onCancelPreparing,
   onRetryStart,
   onReplayQuestion,
   onContinueReading,
+  onStartCapture,
+  onFinishCapture,
+  onCancelCapture,
+  onRepeatCapture,
+  onDiscardCapture,
+  onToggleAutoSilence,
   onNewDocument,
   onBackToWelcome,
 }: AuraV2DefenseStageProps) {
@@ -110,7 +134,11 @@ export function AuraV2DefenseStage({
   }
 
   const question = session.activeQuestion;
-  const isReadyToListen = stage === "DEFENSE_READY_TO_LISTEN";
+  const isCapturePhase =
+    stage === "DEFENSE_READY_TO_LISTEN" ||
+    stage === "DEFENSE_LISTENING" ||
+    stage === "DEFENSE_PROCESSING_AUDIO" ||
+    stage === "DEFENSE_ANSWER_CAPTURED";
 
   return (
     <section
@@ -135,11 +163,24 @@ export function AuraV2DefenseStage({
         </p>
 
         <div className="mt-4 flex flex-col items-center gap-3">
-          {isReadyToListen ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-1 text-xs text-emerald-200">
-              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Preparado para escuchar tu respuesta</span>
-            </span>
+          {isCapturePhase ? (
+            <AuraV2CapturePanel
+              stage={stage}
+              isAuraSpeaking={isSpeaking}
+              hasConsent={captureState.hasConsent}
+              autoStopOnSilence={captureState.autoStopOnSilence}
+              elapsedSeconds={captureState.elapsedSeconds}
+              hasSpoken={captureState.hasSpoken}
+              silenceCountdownMs={captureState.silenceCountdownMs}
+              capturedClip={captureState.capturedClip}
+              captureError={captureState.captureError}
+              onStartCapture={onStartCapture}
+              onFinishCapture={onFinishCapture}
+              onCancelCapture={onCancelCapture}
+              onRepeatCapture={onRepeatCapture}
+              onDiscardCapture={onDiscardCapture}
+              onToggleAutoSilence={onToggleAutoSilence}
+            />
           ) : audioIssue ? (
             <div className="w-full rounded-xl border border-amber-400/30 bg-amber-950/25 px-4 py-3 text-xs text-amber-100/95">
               <p>{lastNotice ?? "El audio de la pregunta no pudo reproducirse automáticamente."}</p>
@@ -175,7 +216,7 @@ export function AuraV2DefenseStage({
       <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
-          disabled={isSpeaking}
+          disabled={isSpeaking || stage === "DEFENSE_LISTENING" || stage === "DEFENSE_PROCESSING_AUDIO"}
           onClick={onReplayQuestion}
           className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-900/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-45"
         >

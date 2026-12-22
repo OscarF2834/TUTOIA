@@ -118,12 +118,14 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
             : typeof err === "object" && err !== null && "status" in err
               ? (err as { status?: unknown }).status
               : null;
-        if (httpStatus === 404 || httpStatus === 409) {
+        if (httpStatus === 404 || httpStatus === 409 || httpStatus === 422 || httpStatus === 429) {
           const detail = err instanceof ApiHttpError ? err.detail : "";
           const msg =
             httpStatus === 404
               ? "La sesión de sustentación ya no está disponible. Puedes iniciar una nueva."
-              : detail || "La sesión no se encuentra en un estado válido para narrar la pregunta.";
+              : httpStatus === 429
+                ? "Se alcanzó el límite temporal de síntesis de voz. Puedes continuar leyendo o reintentar en unos segundos."
+                : detail || "La sesión no se encuentra en un estado válido para narrar la pregunta.";
           depsRef.current.onSessionFailed(msg);
           return;
         }

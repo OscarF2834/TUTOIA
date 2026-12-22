@@ -145,14 +145,14 @@ export class AuraV2VoiceController {
       if (this.activeAbort === controller) this.activeAbort = null;
       if (isStale()) return "cancelled";
       if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
-      // Nunca degradar a Web Speech ante errores semánticos de sesión (404/409).
+      // Nunca degradar a Web Speech ante errores semánticos o de cuota/validación (404/409/422/429).
       const httpStatus =
         error instanceof ApiHttpError
           ? error.status
           : typeof error === "object" && error !== null && "status" in error
             ? (error as { status?: unknown }).status
             : null;
-      if (httpStatus === 404 || httpStatus === 409) {
+      if (httpStatus === 404 || httpStatus === 409 || httpStatus === 422 || httpStatus === 429) {
         throw error;
       }
       const reasonText = error instanceof Error ? error.message : "Proveedor de voz no disponible";

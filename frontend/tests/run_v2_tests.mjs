@@ -132,6 +132,23 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
   assert.equal(s.visualState, "bienvenida");
 
+  // Phase 5.3A: local oral capture transitions
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_STARTED" });
+  assert.equal(s.stage, "DEFENSE_LISTENING");
+  assert.equal(s.visualState, "escuchando");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_PROCESSING" });
+  assert.equal(s.stage, "DEFENSE_PROCESSING_AUDIO");
+  assert.equal(s.visualState, "analizando");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_COMPLETED" });
+  assert.equal(s.stage, "DEFENSE_ANSWER_CAPTURED");
+  assert.equal(s.visualState, "bienvenida");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_CANCELLED" });
+  assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_STARTED" });
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_FAILED", reason: "Permiso denegado" });
+  assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
+  assert.equal(s.lastNotice, "Permiso denegado");
+
   // Remove document -> AWAITING_DOCUMENT
   s = sm.transitionAuraV2State(s, { type: "CLEAR_DOCUMENT" });
   assert.equal(s.stage, "AWAITING_DOCUMENT");
@@ -376,7 +393,7 @@ async function runVoiceControllerTests() {
 
   globalThis.window = {
     AudioContext: FakeAudioContext,
-    requestAnimationFrame: (cb) => setTimeout(() => cb(Date.now()), 5),
+    requestAnimationFrame: (cb) => setTimeout(() => cb(performance.now()), 5),
     cancelAnimationFrame: (id) => clearTimeout(id),
     speechSynthesis: {
       getVoices: () => [{ name: "Microsoft Sabina", lang: "es-MX", localService: true }],
@@ -497,12 +514,12 @@ async function runVoiceControllerTests() {
   assert.equal(rSessionFallback, "browser");
   assert.ok(spokenTexts.some((t) => t.includes("problemática central")));
 
-  // 404 y 409 en TTS de sesión NO deben caer a Web Speech API.
+  // 404, 409, 422 y 429 en TTS de sesión NO deben caer a Web Speech API.
   const { ApiHttpError } = await import(
     bundleModule("src/infrastructure/api/httpClient.ts", "http_client.mjs")
   );
   const spokenBeforeSemanticErr = spokenTexts.length;
-  for (const statusCode of [404, 409]) {
+  for (const statusCode of [404, 409, 422, 429]) {
     const semanticErrApi = {
       async synthesizeV2Speech() {
         throw new Error("unused");
@@ -517,14 +534,183 @@ async function runVoiceControllerTests() {
       (err) => err.status === statusCode,
     );
   }
-  assert.equal(spokenTexts.length, spokenBeforeSemanticErr, "404/409 nunca deben activar Web Speech");
+  assert.equal(spokenTexts.length, spokenBeforeSemanticErr, "404/409/422/429 nunca deben activar Web Speech");
 
-  console.log("[PASS] AuraV2VoiceController: dedup, autoplay, fallback, session TTS (sin fallback 404/409), abort y dispose");
+  console.log("[PASS] AuraV2VoiceController: dedup, autoplay, fallback, session TTS (sin fallback 404/409/422/429), abort y dispose");
+}
+
+async function runOralCaptureTests() {
+  const vadMod = await import(bundleModule("src/domain/rules/auraV2VadRules.ts", "vad_rules.mjs"));
+  const cfg = {
+    speechRmsThreshold: 0.02,
+    minSpeechMs: 500,
+    pauseToleranceMs: 400,
+    silenceTimeoutMs: 1000,
+    maxDurationSeconds: 10,
+    minAudioBytes: 100,
+  };
+  let vad = vadMod.createInitialVadState();
+  // Silencio sostenido ANTES de detectar voz nunca cierra automáticamente.
+  let res = vadMod.evaluateVadTick(vad, 0.001, 5000, 5000, true, cfg);
+  assert.equal(res.nextState.hasSpoken, false);
+  assert.equal(res.shouldAutoStopOnSilence, false);
+
+  // Voz detectada -> pausa corta tolerada -> silencio sostenido dispara auto-cierre.
+  res = vadMod.evaluateVadTick(res.nextState, 0.08, 600, 5600, true, cfg);
+  assert.equal(res.nextState.hasSpoken, true);
+  res = vadMod.evaluateVadTick(res.nextState, 0.001, 300, 5900, true, cfg);
+  assert.equal(res.shouldAutoStopOnSilence, false, "Pausa corta debe tolerarse");
+  res = vadMod.evaluateVadTick(res.nextState, 0.001, 1200, 7100, true, cfg);
+  assert.equal(res.shouldAutoStopOnSilence, true, "Silencio sostenido tras voz debe cerrar");
+  res = vadMod.evaluateVadTick(res.nextState, 0.08, 100, 10500, true, cfg);
+  assert.equal(res.maxDurationReached, true);
+
+  // Prueba de AuraV2MicRecorderAdapter con micrófono simulado
+  let trackStopped = 0;
+  let micCtxClosed = 0;
+  let simulatedRmsByte = 150; // ~0.17 RMS > threshold
+  let micMode = "ok";
+
+  class FakeMicAudioContext {
+    constructor() {
+      this.state = "running";
+    }
+    createAnalyser() {
+      return {
+        fftSize: 128,
+        frequencyBinCount: 64,
+        smoothingTimeConstant: 0.72,
+        getByteTimeDomainData(arr) {
+          arr.fill(simulatedRmsByte);
+        },
+        getByteFrequencyData(arr) {
+          arr.fill(80);
+        },
+      };
+    }
+    createMediaStreamSource() {
+      return { connect() {} };
+    }
+    async decodeAudioData() {
+      throw new Error("skip wav resample in unit test");
+    }
+    async close() {
+      micCtxClosed += 1;
+      this.state = "closed";
+    }
+  }
+
+  class FakeMediaRecorder {
+    static isTypeSupported(mime) {
+      return mime === "audio/webm";
+    }
+    constructor(_stream, opts) {
+      this.mimeType = opts?.mimeType || "audio/webm";
+      this.state = "inactive";
+      this.ondataavailable = null;
+      this.onstop = null;
+    }
+    start() {
+      this.state = "recording";
+      setTimeout(() => {
+        if (this.state === "recording" && this.ondataavailable) {
+          const payload = micMode === "empty" ? new Uint8Array(10) : new Uint8Array(256);
+          this.ondataavailable({ data: new Blob([payload], { type: this.mimeType }) });
+        }
+      }, 15);
+    }
+    stop() {
+      if (this.state !== "recording") return;
+      this.state = "inactive";
+      setTimeout(() => this.onstop && this.onstop(), 5);
+    }
+  }
+
+  globalThis.MediaRecorder = FakeMediaRecorder;
+  globalThis.window.AudioContext = FakeMicAudioContext;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        async getUserMedia() {
+          if (micMode === "denied") {
+            const err = new Error("denied");
+            err.name = "NotAllowedError";
+            throw err;
+          }
+          return {
+            getTracks: () => [{ stop: () => { trackStopped += 1; } }],
+          };
+        },
+      },
+    },
+  });
+
+  const { AuraV2MicRecorderAdapter } = await import(
+    bundleModule("src/infrastructure/audio/AuraV2MicRecorderAdapter.ts", "mic_adapter.mjs")
+  );
+
+  // 1. Permiso denegado
+  micMode = "denied";
+  let errCode = null;
+  const mic1 = new AuraV2MicRecorderAdapter(cfg);
+  const startedDenied = await mic1.start({
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() {},
+    onError(code) { errCode = code; },
+  });
+  assert.equal(startedDenied, false);
+  assert.equal(errCode, "denied");
+
+  // 2. Grabación válida con telemetría + liberación de tracks y AudioContext
+  micMode = "ok";
+  simulatedRmsByte = 155;
+  let captured = null;
+  let frames = 0;
+  const mic2 = new AuraV2MicRecorderAdapter({ ...cfg, minSpeechMs: 10 });
+  const startedOk = await mic2.start({
+    onFrame(frame) {
+      if (frame.telemetry.source === "microphone") frames += 1;
+    },
+    onProcessing() {},
+    onCaptured(audio) { captured = audio; },
+    onError() {},
+  });
+  assert.equal(startedOk, true);
+  await new Promise((r) => setTimeout(r, 45));
+  mic2.finish();
+  await new Promise((r) => setTimeout(r, 35));
+  assert.ok(frames >= 1, "Debe emitir telemetría de micrófono");
+  assert.ok(captured && captured.sizeBytes >= 256, "Debe entregar audio capturado localmente");
+  assert.equal(trackStopped, 1);
+  assert.ok(micCtxClosed >= 1);
+  mic2.dispose();
+
+  // 3. Audio vacío o sin voz -> error 'empty'
+  micMode = "empty";
+  simulatedRmsByte = 128; // silencio
+  errCode = null;
+  const mic3 = new AuraV2MicRecorderAdapter(cfg);
+  await mic3.start({
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() { throw new Error("no debe capturar vacío"); },
+    onError(code) { errCode = code; },
+  });
+  await new Promise((r) => setTimeout(r, 35));
+  mic3.finish();
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(errCode, "empty");
+  mic3.dispose();
+
+  console.log("[PASS] auraV2VadRules + AuraV2MicRecorderAdapter (permisos, VAD, captura local, vacío y limpieza)");
 }
 
 try {
   await runStateMachineTests();
   await runVoiceControllerTests();
+  await runOralCaptureTests();
   await runExperienceIntegrationTests();
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });

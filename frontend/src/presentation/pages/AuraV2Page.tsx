@@ -22,7 +22,13 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
     experience.stage === "PREPARING_DEFENSE" ||
     experience.stage === "DEFENSE_ACTIVE" ||
     experience.stage === "DEFENSE_READY_TO_LISTEN" ||
+    experience.stage === "DEFENSE_LISTENING" ||
+    experience.stage === "DEFENSE_PROCESSING_AUDIO" ||
+    experience.stage === "DEFENSE_ANSWER_CAPTURED" ||
     experience.stage === "DEFENSE_ERROR";
+  const isCaptureBusy =
+    experience.stage === "DEFENSE_LISTENING" ||
+    experience.stage === "DEFENSE_PROCESSING_AUDIO";
   const stageLabel = isDefenseStage
     ? "Etapa 5 · Sustentación oral"
     : isAwaitingConfirm
@@ -61,7 +67,9 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
                 ? "Espera un momento, te avisaré al terminar"
                 : experience.stage === "DEFENSE_READY_TO_LISTEN"
                   ? "Preparado para escuchar tu respuesta"
-                  : undefined
+                  : experience.stage === "DEFENSE_PROCESSING_AUDIO"
+                    ? "Procesando tu respuesta grabada"
+                    : undefined
           }
         />
 
@@ -73,10 +81,17 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             isSpeaking={experience.isSummarySpeaking || experience.isDefenseVoiceBusy}
             audioIssue={experience.defenseAudioIssue}
             lastNotice={experience.lastNotice}
+            captureState={experience.oralCapture}
             onCancelPreparing={experience.handleCancelDefense}
             onRetryStart={experience.handleRetryDefense}
             onReplayQuestion={experience.handleReplayDefenseQuestion}
             onContinueReading={experience.handleContinueReadingDefense}
+            onStartCapture={() => void experience.oralCapture.startCapture()}
+            onFinishCapture={experience.oralCapture.finishCapture}
+            onCancelCapture={experience.oralCapture.cancelCapture}
+            onRepeatCapture={() => void experience.oralCapture.repeatCapture()}
+            onDiscardCapture={experience.oralCapture.discardCaptured}
+            onToggleAutoSilence={experience.oralCapture.toggleAutoStopOnSilence}
             onNewDocument={experience.handleClearFile}
             onBackToWelcome={experience.handleBackToWelcome}
           />
@@ -139,7 +154,8 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
               isAnalyzing ||
               experience.stage === "PREPARING_DEFENSE" ||
               experience.stage === "DEFENSE_ERROR" ||
-              experience.isDefenseVoiceBusy
+              experience.isDefenseVoiceBusy ||
+              isCaptureBusy
             }
             voiceStatus={experience.voiceStatus}
             onToggleMute={experience.handleToggleMute}

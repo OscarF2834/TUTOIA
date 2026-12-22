@@ -44,6 +44,9 @@ export type AuraV2Stage =
   | "PREPARING_DEFENSE"
   | "DEFENSE_ACTIVE"
   | "DEFENSE_READY_TO_LISTEN"
+  | "DEFENSE_LISTENING"
+  | "DEFENSE_PROCESSING_AUDIO"
+  | "DEFENSE_ANSWER_CAPTURED"
   | "DEFENSE_ERROR";
 
 export interface AuraV2ActiveQuestion {
