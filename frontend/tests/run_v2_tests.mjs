@@ -149,6 +149,11 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "DEFENSE_ACTIVE");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_ENDED", hasCapturedAnswer: true });
   assert.equal(s.stage, "DEFENSE_ANSWER_CAPTURED", "Repetir pregunta debe conservar respuesta grabada");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_STARTED" });
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE", reason: "fallo tts" });
+  assert.equal(s.stage, "DEFENSE_ACTIVE");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CONTINUE_READING", hasCapturedAnswer: true });
+  assert.equal(s.stage, "DEFENSE_ANSWER_CAPTURED", "CONTINUE_READING tras fallo al repetir debe restaurar ANSWER_CAPTURED");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_CANCELLED" });
   assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_CAPTURE_REQUESTING" });
@@ -780,7 +785,76 @@ async function runOralCaptureTests() {
   assert.equal(disconnectErr, "unavailable");
   mic6.dispose();
 
-  console.log("[PASS] auraV2VadRules + AuraV2MicRecorderAdapter (permisos, concurrencia, stream tardío, desconexión y limpieza)");
+  // 7. Fase 5.3A.2: AudioContext faltante/fallido aborta y libera stream; parada inesperada nunca acepta parcial
+  const origAudioCtx = globalThis.window.AudioContext;
+  globalThis.window.AudioContext = undefined;
+  let noCtxErr = null;
+  let noCtxTracksStopped = 0;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        async getUserMedia() {
+          return { getTracks: () => [{ onended: null, stop: () => { noCtxTracksStopped += 1; } }] };
+        },
+      },
+    },
+  });
+  const mic7 = new AuraV2MicRecorderAdapter(cfg);
+  const startedNoCtx = await mic7.start({
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() { throw new Error("no debe capturar sin AudioContext"); },
+    onError(code) { noCtxErr = code; },
+  });
+  assert.equal(startedNoCtx, false);
+  assert.equal(noCtxErr, "unavailable");
+  assert.equal(noCtxTracksStopped, 1);
+  mic7.dispose();
+  globalThis.window.AudioContext = origAudioCtx;
+
+  // Parada inesperada (sin finish ni cancel) nunca entrega audio parcial
+  let unexpectedRec = null;
+  class UnexpectedStopRecorder extends FakeMediaRecorder {
+    constructor(stream, opts) {
+      super(stream, opts);
+      unexpectedRec = this;
+    }
+  }
+  globalThis.MediaRecorder = UnexpectedStopRecorder;
+  let unexpectedErr = null;
+  const mic8 = new AuraV2MicRecorderAdapter({ ...cfg, minSpeechMs: 10 });
+  await mic8.start({
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() { throw new Error("parada inesperada nunca debe aceptar audio parcial"); },
+    onError(code) { unexpectedErr = code; },
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  unexpectedRec.state = "inactive";
+  unexpectedRec.onstop();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(unexpectedErr, "unavailable");
+  mic8.dispose();
+
+  // Duración máxima independiente de requestAnimationFrame (rAF detenido)
+  const origRaf = globalThis.window.requestAnimationFrame;
+  globalThis.window.requestAnimationFrame = () => 1;
+  globalThis.MediaRecorder = FakeMediaRecorder;
+  let maxDurErr = null;
+  const mic9 = new AuraV2MicRecorderAdapter({ ...cfg, maxDurationSeconds: 0.04 });
+  await mic9.start({
+    onFrame() {},
+    onProcessing() {},
+    onCaptured() {},
+    onError(code) { maxDurErr = code; },
+  });
+  await new Promise((r) => setTimeout(r, 85));
+  assert.equal(maxDurErr, "empty", "El timer de duración máxima debe detener la grabación aunque rAF esté bloqueado");
+  mic9.dispose();
+  globalThis.window.requestAnimationFrame = origRaf;
+
+  console.log("[PASS] auraV2VadRules + AuraV2MicRecorderAdapter (5.3A.2 AudioContext, parada inesperada y duración máxima)");
 }
 
 try {

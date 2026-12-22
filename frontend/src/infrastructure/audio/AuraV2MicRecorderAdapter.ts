@@ -62,9 +62,10 @@ export class AuraV2MicRecorderAdapter {
   private recorder: MediaRecorder | null = null;
   private audioCtx: AudioContext | null = null;
   private rafId: number | null = null;
+  private maxDurationTimerId: number | null = null;
   private chunks: Blob[] = [];
   private callbacks: V2MicCallbacks | null = null;
-  private stopIntent: "finish" | "cancel" = "cancel";
+  private stopIntent: "finish" | "cancel" | "unexpected" = "unexpected";
   private autoStopOnSilence = true;
   private vadState: AuraV2VadState = createInitialVadState();
   private startedAtMs = 0;
@@ -170,6 +171,7 @@ export class AuraV2MicRecorderAdapter {
   private launchRecorder(callbacks: V2MicCallbacks): boolean {
     if (!this.stream) return false;
     const recToken = ++this.recordingToken;
+    this.stopIntent = "unexpected";
     this.chunks = [];
     this.vadState = createInitialVadState();
     this.startedAtMs = performance.now();
@@ -177,7 +179,7 @@ export class AuraV2MicRecorderAdapter {
 
     this.stream.getTracks().forEach((track) => {
       track.onended = () => {
-        if (!this.disposed && recToken === this.recordingToken && this.stopIntent !== "finish") {
+        if (!this.disposed && recToken === this.recordingToken && this.stopIntent === "unexpected") {
           this.abortWithError("unavailable", "Se desconectó el micrófono durante la grabación.");
         }
       };
@@ -201,8 +203,11 @@ export class AuraV2MicRecorderAdapter {
         if (!this.disposed && recToken === this.recordingToken) void this.handleStop(recToken, callbacks);
       };
 
+      if (!this.startMonitoring(recToken, callbacks)) {
+        this.abortWithError("unavailable", "No fue posible inicializar el análisis de audio del micrófono.");
+        return false;
+      }
       recorder.start(250);
-      this.startMonitoring(recToken, callbacks);
       return true;
     } catch {
       this.abortWithError("unavailable", "No fue posible iniciar la grabación en este navegador.");
@@ -229,7 +234,11 @@ export class AuraV2MicRecorderAdapter {
     this.recorder = null;
 
     callbacks.onFrame({ telemetry: IDLE_AURA_V2_TELEMETRY, elapsedSeconds: 0, hasSpoken: false, silenceCountdownMs: null });
-    if (intent !== "finish" || this.disposed || recToken !== this.recordingToken) return;
+    if (this.disposed || recToken !== this.recordingToken || intent === "cancel") return;
+    if (intent !== "finish") {
+      callbacks.onError("unavailable", "La grabación se detuvo inesperadamente. Intenta responder nuevamente.");
+      return;
+    }
 
     const rawBlob = new Blob(rawChunks, { type: this.activeMimeType });
     if (rawChunks.length === 0 || rawBlob.size < this.config.minAudioBytes || !hadVoice) {
@@ -254,10 +263,10 @@ export class AuraV2MicRecorderAdapter {
     }
   }
 
-  private startMonitoring(recToken: number, callbacks: V2MicCallbacks): void {
-    if (!this.stream) return;
-    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return;
+  private startMonitoring(recToken: number, callbacks: V2MicCallbacks): boolean {
+    if (!this.stream || typeof window === "undefined") return false;
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return false;
     try {
       const ctx = new Ctor();
       this.audioCtx = ctx;
@@ -268,6 +277,12 @@ export class AuraV2MicRecorderAdapter {
 
       const timeData = new Uint8Array(analyser.fftSize);
       const freqData = new Uint8Array(analyser.frequencyBinCount);
+
+      this.maxDurationTimerId = globalThis.setTimeout(() => {
+        if (!this.disposed && recToken === this.recordingToken && this.recorder?.state === "recording") {
+          this.finish();
+        }
+      }, this.config.maxDurationSeconds * 1000) as unknown as number;
 
       const tick = (now: number) => {
         if (this.disposed || recToken !== this.recordingToken || !this.recorder || this.recorder.state !== "recording") return;
@@ -300,12 +315,18 @@ export class AuraV2MicRecorderAdapter {
         this.rafId = window.requestAnimationFrame(tick);
       };
       this.rafId = window.requestAnimationFrame(tick);
+      return true;
     } catch {
       this.stopMonitoring();
+      return false;
     }
   }
 
   private stopMonitoring(): void {
+    if (this.maxDurationTimerId !== null) {
+      globalThis.clearTimeout(this.maxDurationTimerId);
+      this.maxDurationTimerId = null;
+    }
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;

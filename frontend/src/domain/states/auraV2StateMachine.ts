@@ -37,7 +37,7 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_QUESTION_SPEECH_STARTED" }
   | { readonly type: "DEFENSE_QUESTION_SPEECH_ENDED"; readonly hasCapturedAnswer?: boolean }
   | { readonly type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE"; readonly reason: string }
-  | { readonly type: "DEFENSE_CONTINUE_READING" }
+  | { readonly type: "DEFENSE_CONTINUE_READING"; readonly hasCapturedAnswer?: boolean }
   | { readonly type: "DEFENSE_CAPTURE_REQUESTING" }
   | { readonly type: "DEFENSE_CAPTURE_STARTED" }
   | { readonly type: "DEFENSE_CAPTURE_PROCESSING" }
@@ -272,7 +272,13 @@ function transitionDocumentStage(
         : current;
     case "DEFENSE_CONTINUE_READING":
       return current.stage === "DEFENSE_ACTIVE"
-        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
+        ? buildSnapshot(
+            event.hasCapturedAnswer ? "DEFENSE_ANSWER_CAPTURED" : "DEFENSE_READY_TO_LISTEN",
+            true,
+            false,
+            null,
+            false,
+          )
         : current;
     case "DEFENSE_CAPTURE_REQUESTING":
       return current.stage === "DEFENSE_READY_TO_LISTEN" || current.stage === "DEFENSE_ANSWER_CAPTURED"

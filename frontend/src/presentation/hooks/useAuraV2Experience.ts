@@ -8,9 +8,8 @@ import {
   useAuraV2Analysis,
 } from "@/presentation/hooks/useAuraV2Analysis";
 import { useAuraV2Confirmation } from "@/presentation/hooks/useAuraV2Confirmation";
-import { useAuraV2DefenseSession } from "@/presentation/hooks/useAuraV2DefenseSession";
+import { useAuraV2DefenseFlow } from "@/presentation/hooks/useAuraV2DefenseFlow";
 import { useAuraV2DocumentSelection } from "@/presentation/hooks/useAuraV2DocumentSelection";
-import { useAuraV2OralCapture } from "@/presentation/hooks/useAuraV2OralCapture";
 import { useAuraV2VoicePlayback } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
 export function useAuraV2Experience() {
@@ -30,6 +29,8 @@ export function useAuraV2Experience() {
   const didAutoAttemptRef = useRef(false);
   const stageRef = useRef(snapshot.stage);
   stageRef.current = snapshot.stage;
+  const isSummarySpeakingRef = useRef(snapshot.isSummarySpeaking);
+  isSummarySpeakingRef.current = snapshot.isSummarySpeaking;
   const confirmVoiceActiveRef = useRef(false);
   const confirmPromptRunIdRef = useRef(0);
 
@@ -104,7 +105,6 @@ export function useAuraV2Experience() {
         },
       });
       if (!mountedRef.current) return;
-
       if (scriptId === "REQUEST_FDC_125") {
         if (outcome === "failed") {
           dispatch({
@@ -116,7 +116,6 @@ export function useAuraV2Experience() {
         }
         return;
       }
-
       const verifiedDoc = readyDoc ?? (metadataStatusRef.current === "ready" ? analysisResultRef.current : null);
       if (isSummary && outcome !== "cancelled" && verifiedDoc && stageRef.current === "DOCUMENT_SUMMARY") {
         dispatch({ type: "ENTER_READY_CONFIRM" });
@@ -165,43 +164,17 @@ export function useAuraV2Experience() {
   analysisResultRef.current = analysis.analysisResult;
   completedDocIdRef.current = analysis.completedDocId;
 
-  const hasCapturedRef = useRef(false);
-
-  const defense = useAuraV2DefenseSession({
+  const defenseFlow = useAuraV2DefenseFlow({
+    stageRef,
+    isSummarySpeakingRef,
+    telemetryRef: voice.telemetryRef,
+    dispatch,
     playScript,
     playSessionSpeech,
     stopSpeech,
-    onIntroStarted: () => dispatch({ type: "DEFENSE_INTRO_STARTED" }),
-    onIntroEnded: () => dispatch({ type: "DEFENSE_INTRO_ENDED" }),
-    onSessionReady: () => dispatch({ type: "DEFENSE_SESSION_READY" }),
-    onSessionFailed: (reason) => dispatch({ type: "DEFENSE_SESSION_FAILED", reason }),
-    onQuestionSpeechStarted: () => dispatch({ type: "DEFENSE_QUESTION_SPEECH_STARTED" }),
-    onQuestionSpeechEnded: () =>
-      dispatch({ type: "DEFENSE_QUESTION_SPEECH_ENDED", hasCapturedAnswer: hasCapturedRef.current }),
-    onQuestionAudioUnavailable: (reason) => dispatch({ type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE", reason }),
   });
-  startDefenseRef.current = defense.startDefense;
-  const { resetDefense, cancelDefense, replayActiveQuestion, clearAudioIssue } = defense;
-
-  const oralCapture = useAuraV2OralCapture({
-    isAuraSpeaking: () =>
-      snapshot.isSummarySpeaking || defense.isVoiceBusy || stageRef.current === "PREPARING_DEFENSE",
-    canCaptureStage: () =>
-      stageRef.current === "DEFENSE_READY_TO_LISTEN" ||
-      stageRef.current === "DEFENSE_ANSWER_CAPTURED" ||
-      stageRef.current === "DEFENSE_REQUESTING_PERMISSION",
-    onTelemetry: (frame) => {
-      voice.telemetryRef.current = frame;
-    },
-    onRequestingPermission: () => dispatch({ type: "DEFENSE_CAPTURE_REQUESTING" }),
-    onStarted: () => dispatch({ type: "DEFENSE_CAPTURE_STARTED" }),
-    onProcessing: () => dispatch({ type: "DEFENSE_CAPTURE_PROCESSING" }),
-    onCaptured: () => dispatch({ type: "DEFENSE_CAPTURE_COMPLETED" }),
-    onCancelled: () => dispatch({ type: "DEFENSE_CAPTURE_CANCELLED" }),
-    onError: (reason) => dispatch({ type: "DEFENSE_CAPTURE_FAILED", reason }),
-  });
-  const { resetCapture, cancelActiveCapture } = oralCapture;
-  hasCapturedRef.current = oralCapture.capturedClip !== null;
+  startDefenseRef.current = defenseFlow.startDefense;
+  const { resetDefenseFlow } = defenseFlow;
 
   playReadyPromptRef.current = async (doc: FdcDocumentResult | null) => {
     const runId = ++confirmPromptRunIdRef.current;
@@ -209,14 +182,10 @@ export function useAuraV2Experience() {
     setIsConfirmVoiceActive(true);
     stopListening("idle");
     const req = buildReadyConfirmationSpeechRequest(doc);
-    let outcome: string = "failed";
+    let outcome = "failed";
     try {
       outcome = await playScript(req.scriptId, req.params, {
-        hooks: {
-          onStarted: () => {
-            if (confirmPromptRunIdRef.current === runId) dispatch({ type: "CONFIRM_SPEECH_STARTED" });
-          },
-        },
+        hooks: { onStarted: () => { if (confirmPromptRunIdRef.current === runId) dispatch({ type: "CONFIRM_SPEECH_STARTED" }); } },
       });
     } finally {
       if (mountedRef.current && confirmPromptRunIdRef.current === runId) {
@@ -251,10 +220,9 @@ export function useAuraV2Experience() {
     invalidateConfirmVoice();
     stopSpeech();
     resetConfirmation();
-    resetCapture();
-    resetDefense();
+    resetDefenseFlow();
     resetAnalysis();
-  }, [invalidateConfirmVoice, resetAnalysis, resetCapture, resetConfirmation, resetDefense, stopSpeech]);
+  }, [invalidateConfirmVoice, resetAnalysis, resetConfirmation, resetDefenseFlow, stopSpeech]);
 
   const handleClearFile = useCallback(() => {
     resetStageResources();
@@ -284,32 +252,25 @@ export function useAuraV2Experience() {
     analysisResult: analysis.analysisResult,
     completedDocId: analysis.completedDocId,
     metadataStatus: analysis.metadataStatus,
-    defenseSession: defense.defenseSession,
-    isDefenseVoiceBusy: defense.isVoiceBusy,
-    defenseAudioIssue: defense.audioIssue,
-    oralCapture,
+    defenseSession: defenseFlow.defenseSession,
+    isDefenseVoiceBusy: defenseFlow.isDefenseVoiceBusy,
+    defenseAudioIssue: defenseFlow.defenseAudioIssue,
+    oralCapture: defenseFlow.oralCapture,
     readySpeechParams,
     confirmMicStatus: confirmation.micStatus,
     confirmMicSupported: confirmation.isSupported,
     confirmInterimTranscript: confirmation.interimTranscript,
     handleToggleMute: toggleMute,
     handleReplay: () => {
+      const st = snapshot.stage;
       if (
-        snapshot.stage === "ANALYZING_DOCUMENT" ||
-        snapshot.stage === "PREPARING_DEFENSE" ||
-        snapshot.stage === "DEFENSE_ERROR" ||
-        snapshot.stage === "DEFENSE_REQUESTING_PERMISSION" ||
-        snapshot.stage === "DEFENSE_LISTENING" ||
-        snapshot.stage === "DEFENSE_PROCESSING_AUDIO"
-      ) {
-        return;
-      }
-      if (snapshot.stage === "DEFENSE_ACTIVE" || snapshot.stage === "DEFENSE_READY_TO_LISTEN" || snapshot.stage === "DEFENSE_ANSWER_CAPTURED") {
-        cancelActiveCapture();
-        replayActiveQuestion();
-      } else if (snapshot.stage === "AWAITING_READY_CONFIRM") {
-        void playReadyPromptRef.current(analysis.analysisResult);
-      } else if (snapshot.stage === "DOCUMENT_SUMMARY") {
+        st === "ANALYZING_DOCUMENT" || st === "PREPARING_DEFENSE" || st === "DEFENSE_ERROR" ||
+        st === "DEFENSE_REQUESTING_PERMISSION" || st === "DEFENSE_LISTENING" || st === "DEFENSE_PROCESSING_AUDIO"
+      ) return;
+      if (st === "DEFENSE_ACTIVE" || st === "DEFENSE_READY_TO_LISTEN" || st === "DEFENSE_ANSWER_CAPTURED") {
+        defenseFlow.replayDefenseQuestion();
+      } else if (st === "AWAITING_READY_CONFIRM") void playReadyPromptRef.current(analysis.analysisResult);
+      else if (st === "DOCUMENT_SUMMARY") {
         const speech = buildCompletedSpeechRequest(analysis.analysisResult);
         void playContextScript(speech.scriptId, speech.params, true, analysis.analysisResult);
       } else if (snapshot.isDocumentStage) void playContextScript("REQUEST_FDC_125", {}, false);
@@ -320,8 +281,7 @@ export function useAuraV2Experience() {
       invalidateConfirmVoice();
       stopSpeech();
       resetConfirmation();
-      resetCapture();
-      resetDefense();
+      resetDefenseFlow();
       dispatch({ type: "CONTINUE" });
       void playContextScript("REQUEST_FDC_125", {}, false);
     },
@@ -334,21 +294,11 @@ export function useAuraV2Experience() {
     handleNeedMoreTime: () => settleConfirmation("REQUEST_MORE_TIME"),
     handleStartConfirmMic: startConfirmListeningSafe,
     handleStopConfirmMic: () => stopListening("paused"),
-    handleCancelDefense: cancelDefense,
-    handleRetryDefense: () => {
-      const docId = completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null;
-      if (!docId) return;
-      dispatch({ type: "DEFENSE_RETRY" });
-      void startDefenseRef.current(docId);
-    },
-    handleReplayDefenseQuestion: () => {
-      cancelActiveCapture();
-      replayActiveQuestion();
-    },
-    handleContinueReadingDefense: () => {
-      clearAudioIssue();
-      dispatch({ type: "DEFENSE_CONTINUE_READING" });
-    },
+    handleCancelDefense: defenseFlow.cancelDefense,
+    handleRetryDefense: () =>
+      defenseFlow.retryDefense(completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null),
+    handleReplayDefenseQuestion: defenseFlow.replayDefenseQuestion,
+    handleContinueReadingDefense: defenseFlow.continueReadingDefense,
     handleBackToWelcome,
   };
 }
