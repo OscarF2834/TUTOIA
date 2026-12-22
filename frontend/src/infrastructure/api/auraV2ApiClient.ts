@@ -1,5 +1,6 @@
 import type {
   AuraV2DefenseSession,
+  AuraV2TranscriptionRequest,
   AuraV2ScriptId,
   AuraV2SseEvent,
   AuraV2SpeechPayload,
@@ -213,4 +214,32 @@ export async function requestV2SessionSpeechSynthesis(
     fallbackReason: headers.get("X-Tutoia-Tts-Fallback-Reason"),
     speechFallbackHint: headers.get("X-Tutoia-Speech-Fallback"),
   };
+}
+
+export async function requestV2Transcription(
+  request: AuraV2TranscriptionRequest,
+  signal?: AbortSignal,
+): Promise<string> {
+  const body = new FormData();
+  body.append("audio", request.audio, request.filename);
+  body.append("question_index", String(request.questionIndex));
+  body.append("is_follow_up", String(request.isFollowUp));
+  const result = await httpRequest<{
+    session_id: string;
+    question_index: number;
+    is_follow_up: boolean;
+    transcript: string;
+  }>(`/api/v2/aura/sessions/${encodeURIComponent(request.sessionId)}/transcriptions`, {
+    method: "POST", body, signal,
+  });
+  if (
+    result.session_id !== request.sessionId ||
+    result.question_index !== request.questionIndex ||
+    result.is_follow_up !== request.isFollowUp ||
+    typeof result.transcript !== "string" ||
+    !result.transcript.trim()
+  ) {
+    throw new Error("No se recibió una transcripción válida para esta pregunta.");
+  }
+  return result.transcript.trim();
 }

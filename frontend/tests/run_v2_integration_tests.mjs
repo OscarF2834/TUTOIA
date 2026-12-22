@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
 const srcRoot = path.join(frontendRoot, "src");
 
-function createHookHarness(hookFn) {
+export function createHookHarness(hookFn) {
   let states = [];
   let refs = [];
   let memos = [];

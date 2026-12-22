@@ -1,4 +1,5 @@
 """Fachada de aplicación para sesiones de sustentación de TutoIA V2."""
+from typing import BinaryIO
 from uuid import UUID
 
 from app.application.dto.aura_v2_dtos import SynthesizeV2SpeechResult
@@ -11,6 +12,7 @@ from app.application.use_cases.get_v2_defense_session import GetV2DefenseSession
 from app.application.use_cases.synthesize_v2_session_speech import (
     SynthesizeV2SessionSpeechUseCase,
 )
+from app.application.use_cases.transcribe_v2_answer import TranscribeV2AnswerUseCase, V2AnswerTranscript
 
 
 class AuraV2SessionFacade:
@@ -21,10 +23,21 @@ class AuraV2SessionFacade:
         create_uc: CreateV2DefenseSessionUseCase,
         get_uc: GetV2DefenseSessionUseCase,
         speech_uc: SynthesizeV2SessionSpeechUseCase,
+        transcribe_uc: TranscribeV2AnswerUseCase,
     ) -> None:
         self._create_uc = create_uc
         self._get_uc = get_uc
         self._speech_uc = speech_uc
+        self._transcribe_uc = transcribe_uc
+
+    def transcribe_answer(
+        self, *, session_id: UUID, question_index: int, is_follow_up: bool,
+        stream: BinaryIO, content_type: str, client_key: str,
+    ) -> V2AnswerTranscript:
+        return self._transcribe_uc.execute(
+            session_id=session_id, question_index=question_index, is_follow_up=is_follow_up,
+            stream=stream, content_type=content_type, client_key=client_key,
+        )
 
     def create_session(self, cmd: CreateV2DefenseSessionCommand) -> V2DefenseSessionView:
         """Crea o recupera idempotentemente una sesión de sustentación V2."""

@@ -3,6 +3,7 @@ import type { AuraV2DefenseSession, AuraV2Stage } from "@/domain/models/auraV2";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { AuraV2CapturePanel } from "@/presentation/components/features/v2/AuraV2CapturePanel";
 import type { DefenseAudioIssue } from "@/presentation/hooks/useAuraV2DefenseSession";
+import type { AuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
 import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture";
 
 export interface AuraV2DefenseStageProps {
@@ -19,6 +20,7 @@ export interface AuraV2DefenseStageProps {
     hasSpoken: boolean;
     silenceCountdownMs: number | null;
     capturedClip: OralCapturedClip | null;
+    transcription: AuraV2Transcription;
     captureError: string | null;
   };
   onCancelPreparing: () => void;
@@ -174,6 +176,7 @@ export function AuraV2DefenseStage({
               hasSpoken={captureState.hasSpoken}
               silenceCountdownMs={captureState.silenceCountdownMs}
               capturedClip={captureState.capturedClip}
+              transcription={captureState.transcription}
               captureError={captureState.captureError}
               onStartCapture={onStartCapture}
               onFinishCapture={onFinishCapture}

@@ -165,3 +165,11 @@ export const IDLE_AURA_V2_TELEMETRY: AuraV2AudioTelemetry = {
   frequencyBins: new Array<number>(32).fill(0),
   source: "none",
 };
+
+export interface AuraV2TranscriptionRequest {
+  readonly sessionId: string;
+  readonly questionIndex: number;
+  readonly isFollowUp: boolean;
+  readonly audio: Blob;
+  readonly filename: string;
+}

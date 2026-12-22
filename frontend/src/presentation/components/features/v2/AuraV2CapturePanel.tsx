@@ -1,5 +1,7 @@
 import { Check, Loader2, Mic, RotateCcw, Square, Trash2 } from "lucide-react";
 import type { AuraV2Stage } from "@/domain/models/auraV2";
+import { AuraV2TranscriptPanel } from "./AuraV2TranscriptPanel";
+import type { AuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
 import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture";
 
 export interface AuraV2CapturePanelProps {
@@ -11,6 +13,7 @@ export interface AuraV2CapturePanelProps {
   hasSpoken: boolean;
   silenceCountdownMs: number | null;
   capturedClip: OralCapturedClip | null;
+  transcription: AuraV2Transcription;
   captureError: string | null;
   onStartCapture: () => void;
   onFinishCapture: () => void;
@@ -35,6 +38,7 @@ export function AuraV2CapturePanel({
   hasSpoken,
   silenceCountdownMs,
   capturedClip,
+  transcription,
   captureError,
   onStartCapture,
   onFinishCapture,
@@ -127,9 +131,10 @@ export function AuraV2CapturePanel({
       <div className="mt-4 flex flex-col items-center gap-3 rounded-xl border border-cyan-400/25 bg-slate-950/55 px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center justify-center gap-2 text-emerald-200">
           <Check className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Respuesta grabada localmente ({formatTimer(capturedClip.durationSeconds)} · {sizeKb} KB)</span>
+          <span>Tu grabación ({formatTimer(capturedClip.durationSeconds)} · {sizeKb} KB)</span>
         </div>
-        <audio controls src={capturedClip.playbackUrl} className="h-9 w-full max-w-sm" />
+        <audio controls aria-label="Escuchar mi respuesta" src={capturedClip.playbackUrl} className="h-9 w-full max-w-sm" />
+        <AuraV2TranscriptPanel transcription={transcription} disabled={isAuraSpeaking} />
         <div className="flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"

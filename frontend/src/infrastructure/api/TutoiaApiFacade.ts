@@ -1,5 +1,6 @@
 import type {
   AuraV2DefenseSession,
+  AuraV2TranscriptionRequest,
   AuraV2ScriptId,
   AuraV2SseEvent,
   AuraV2SpeechPayload,
@@ -29,6 +30,7 @@ import {
   requestV2FdcUploadStream,
   requestV2GetDefenseSession,
   requestV2SessionSpeechSynthesis,
+  requestV2Transcription,
   requestV2SpeechSynthesis,
 } from "@/infrastructure/api/auraV2ApiClient";
 import {
@@ -227,6 +229,10 @@ export class TutoiaApiFacade
 
   getV2DefenseSession(sessionId: string, signal?: AbortSignal): Promise<AuraV2DefenseSession> {
     return requestV2GetDefenseSession(sessionId, signal);
+  }
+
+  transcribeV2Answer(request: AuraV2TranscriptionRequest, signal?: AbortSignal): Promise<string> {
+    return requestV2Transcription(request, signal);
   }
 
   synthesizeV2SessionSpeech(sessionId: string, signal?: AbortSignal): Promise<AuraV2SpeechPayload> {

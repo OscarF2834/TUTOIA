@@ -7,6 +7,7 @@ import type {
 } from "@/domain/models/auraV2";
 import type { AuraV2MachineEvent } from "@/domain/states/auraV2StateMachine";
 import { useAuraV2DefenseSession } from "@/presentation/hooks/useAuraV2DefenseSession";
+import { useAuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
 import { useAuraV2OralCapture } from "@/presentation/hooks/useAuraV2OralCapture";
 import type { PlayScriptHooks } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
@@ -70,6 +71,7 @@ export function useAuraV2DefenseFlow(deps: UseAuraV2DefenseFlowDeps) {
   });
 
   hasCapturedRef.current = oralCapture.capturedClip !== null;
+  const transcription = useAuraV2Transcription(defense.defenseSession, oralCapture.capturedClip);
 
   const { resetCapture, cancelActiveCapture } = oralCapture;
   const { resetDefense, cancelDefense, replayActiveQuestion, clearAudioIssue, startDefense } = defense;
@@ -105,7 +107,7 @@ export function useAuraV2DefenseFlow(deps: UseAuraV2DefenseFlowDeps) {
     defenseSession: defense.defenseSession,
     isDefenseVoiceBusy: defense.isVoiceBusy,
     defenseAudioIssue: defense.audioIssue,
-    oralCapture,
+    oralCapture: { ...oralCapture, transcription },
     startDefense,
     cancelDefense,
     resetDefenseFlow,

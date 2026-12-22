@@ -254,6 +254,8 @@ class Container:
             session,
             rubric_provider=self.rubric_provider,
             planner_port=self.v2_session_planner,
+            stt_port=self.stt_adapter,
+            max_audio_bytes=self.settings.defense_max_audio_bytes,
             tts_port=self.v2_tts_adapter,
             rate_limiter=self.v2_rate_limiter,
             event_bus=self.event_bus,

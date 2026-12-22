@@ -18,9 +18,10 @@ from app.application.use_cases.synthesize_v2_speech import (
     MAX_SYNTHESIZED_AUDIO_BYTES,
     SynthesizeV2SpeechUseCase,
 )
+from app.application.use_cases.transcribe_v2_answer import TranscribeV2AnswerUseCase
 from app.core.settings import Settings
 from app.domain.ports.aura_v2_ports import V2RateLimiterPort, V2SessionPlannerPort
-from app.domain.ports.defense_ai_ports import SpeechTtsPort
+from app.domain.ports.defense_ai_ports import SpeechSttPort, SpeechTtsPort
 from app.domain.ports.rubric_provider_port import RubricProviderPort
 from app.domain.services.v2_speech_normalizer import normalize_v2_speech_text
 from app.infrastructure.adapters.edge_tts_adapter import EdgeTtsAdapter, FallbackTtsAdapter
@@ -187,6 +188,8 @@ def build_aura_v2_session_facade(
     *,
     rubric_provider: RubricProviderPort,
     planner_port: V2SessionPlannerPort,
+    stt_port: SpeechSttPort,
+    max_audio_bytes: int,
     tts_port: SpeechTtsPort,
     rate_limiter: V2RateLimiterPort,
     event_bus: InMemoryEventBus,
@@ -214,6 +217,12 @@ def build_aura_v2_session_facade(
         get_uc=GetV2DefenseSessionUseCase(
             defense_repo=defense_repo,
             rubric_provider=rubric_provider,
+        ),
+        transcribe_uc=TranscribeV2AnswerUseCase(
+            defense_repo=defense_repo,
+            stt_port=stt_port,
+            rate_limiter=rate_limiter,
+            max_audio_bytes=max_audio_bytes,
         ),
         speech_uc=SynthesizeV2SessionSpeechUseCase(
             defense_repo=defense_repo,

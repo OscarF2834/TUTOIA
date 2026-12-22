@@ -1,10 +1,11 @@
 """Router HTTP independiente para sesiones de sustentación de TutoIA V2."""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile, status
 
 from app.application.dto.aura_v2_session_dtos import CreateV2DefenseSessionCommand
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
+from app.application.use_cases.transcribe_v2_answer import V2AnswerTranscript
 from app.domain.entities.defense_enums import JuryProfile
 from app.presentation.api.dependencies import get_aura_v2_session_facade
 from app.presentation.api.v2.schemas.aura_v2_session_http_schemas import (
@@ -93,3 +94,25 @@ async def synthesize_v2_session_speech(
     if result.fallback_reason:
         headers["X-Tutoia-Tts-Fallback-Reason"] = result.fallback_reason
     return Response(content=result.audio_bytes, media_type=result.mime_type, headers=headers)
+
+
+@router.post("/{session_id}/transcriptions", response_model=V2AnswerTranscript)
+def transcribe_v2_answer(
+    session_id: UUID,
+    request: Request,
+    response: Response,
+    audio: UploadFile = File(...),
+    question_index: int = Form(..., ge=0, le=2),
+    is_follow_up: bool = Form(...),
+    facade: AuraV2SessionFacade = Depends(get_aura_v2_session_facade),
+) -> V2AnswerTranscript:
+    """Transcribe bajo solicitud explícita. No crea turnos ni altera la sesión."""
+    response.headers["Cache-Control"] = "no-store"
+    return facade.transcribe_answer(
+        session_id=session_id,
+        question_index=question_index,
+        is_follow_up=is_follow_up,
+        stream=audio.file,
+        content_type=audio.content_type or "",
+        client_key=_extract_client_key(request),
+    )

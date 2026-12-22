@@ -1,5 +1,6 @@
 import type {
   AuraV2DefenseSession,
+  AuraV2TranscriptionRequest,
   AuraV2ScriptId,
   AuraV2SpeechPayload,
   AuraV2SseEvent,
@@ -28,6 +29,8 @@ export interface IAuraV2ApiPort {
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<AuraV2DefenseSession>;
+
+  transcribeV2Answer(request: AuraV2TranscriptionRequest, signal?: AbortSignal): Promise<string>;
 
   synthesizeV2SessionSpeech(
     sessionId: string,
