@@ -85,6 +85,40 @@ class SqlAlchemyDefenseRepository:
         )
         return bool(deleted and deleted > 0)
 
+    def touch_preparing_reservation(self, session_id: UUID, refreshed_at: datetime) -> bool:
+        updated = (
+            self._session.query(DefenseSessionModel)
+            .filter(
+                DefenseSessionModel.id == session_id,
+                DefenseSessionModel.experience_version == "v2",
+                DefenseSessionModel.state == DefenseStateStatus.PREPARING.value,
+            )
+            .update({"created_at": refreshed_at}, synchronize_session=False)
+        )
+        return bool(updated and updated > 0)
+
+    def finalize_preparing_session(self, defense_session: DefenseSession) -> bool:
+        updated = (
+            self._session.query(DefenseSessionModel)
+            .filter(
+                DefenseSessionModel.id == defense_session.id,
+                DefenseSessionModel.experience_version == "v2",
+                DefenseSessionModel.state == DefenseStateStatus.PREPARING.value,
+            )
+            .update(
+                {
+                    "state": defense_session.state.value,
+                    "current_question_index": defense_session.current_question_index,
+                    "planned_questions": [asdict(q) for q in defense_session.planned_questions],
+                    "custom_vocabulary": list(defense_session.custom_vocabulary),
+                    "ai_fallback_used": defense_session.ai_fallback_used,
+                    "planning_model_used": defense_session.planning_model_used,
+                },
+                synchronize_session=False,
+            )
+        )
+        return bool(updated and updated > 0)
+
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         model = self._session.get(DefenseSessionModel, session_id)
         return self._map_session(model) if model is not None else None

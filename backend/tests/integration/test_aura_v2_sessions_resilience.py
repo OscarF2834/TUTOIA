@@ -247,3 +247,62 @@ def test_alembic_0004_handles_preexisting_5_1_columns_and_duplicate_active_v2_se
     finally:
         engine.dispose()
         get_settings.cache_clear()
+
+
+def test_slow_planning_exceeding_ttl_is_kept_alive_by_heartbeat_and_never_duplicates(
+    tmp_path: Path,
+) -> None:
+    class _SlowPlanner:
+        def __init__(self) -> None:
+            self.calls = 0
+            self._lock = threading.Lock()
+            self._inner = HeuristicV2DefensePlannerAdapter()
+
+        def generate_v2_session_plan(self, payload):
+            with self._lock:
+                self.calls += 1
+            time.sleep(0.28)  # 3.5x superior al TTL de 0.08s
+            return self._inner.generate_v2_session_plan(payload)
+
+    planner = _SlowPlanner()
+    client, container = _make_env(tmp_path, planner, ttl_s=0.08)
+    doc_id = _seed_fdc(container)
+
+    results: dict[str, object] = {}
+
+    def _primary():
+        results["first"] = client.post(
+            "/api/v2/aura/sessions",
+            json={"document_id": doc_id},
+            headers={"Idempotency-Key": "slow-hb-key"},
+        )
+
+    def _challenger():
+        time.sleep(0.14)  # Llega después del TTL original (0.08s) mientras la 1ra sigue planificando.
+        results["second"] = client.post(
+            "/api/v2/aura/sessions",
+            json={"document_id": doc_id},
+            headers={"Idempotency-Key": "slow-hb-key"},
+        )
+
+    t1 = threading.Thread(target=_primary)
+    t2 = threading.Thread(target=_challenger)
+    t1.start()
+    t2.start()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    r1 = results["first"]
+    r2 = results["second"]
+    assert r1.status_code == 201  # type: ignore[union-attr]
+    assert r2.status_code == 200  # type: ignore[union-attr]
+    assert planner.calls == 1
+    sid_1 = r1.json()["session_id"]  # type: ignore[union-attr]
+    sid_2 = r2.json()["session_id"]  # type: ignore[union-attr]
+    assert sid_1 == sid_2
+
+    get_resp = client.get(f"/api/v2/aura/sessions/{sid_1}")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["state"] == "AURA_SPEAKING"
+    assert get_resp.json()["total_questions"] == 3
+

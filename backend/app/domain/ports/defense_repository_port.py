@@ -21,6 +21,12 @@ class DefenseSessionRepositoryPort(Protocol):
     def delete_stale_preparing_session(self, session_id: UUID, stale_before: datetime) -> bool:
         """Elimina atómicamente una reserva V2 en PREPARING solo si expiró antes de stale_before."""
 
+    def touch_preparing_reservation(self, session_id: UUID, refreshed_at: datetime) -> bool:
+        """Renueva el timestamp de una reserva V2 activa en PREPARING (heartbeat)."""
+
+    def finalize_preparing_session(self, session: DefenseSession) -> bool:
+        """Transiciona atómicamente una reserva PREPARING propia a AURA_SPEAKING."""
+
     def get_session(self, session_id: UUID) -> DefenseSession | None:
         """Recupera una sesión por su identificador."""
 

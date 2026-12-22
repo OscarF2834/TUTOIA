@@ -1,7 +1,10 @@
 """Ensamblaje de dependencias aislado para TutoIA V2 con política de costo adicional cero."""
+from collections.abc import Callable
+from datetime import datetime, timezone
 import math
+from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.application.facades.aura_v2_facade import AuraV2Facade
 from app.application.facades.aura_v2_session_facade import AuraV2SessionFacade
@@ -163,6 +166,19 @@ def build_v2_session_planner(
     return FallbackV2SessionPlannerAdapter(primary=gemini, secondary=heuristic)
 
 
+def _make_preparing_heartbeat(session_factory: sessionmaker) -> Callable[[UUID, datetime], bool]:
+    """Crea un renovador de reserva con sesión DB corta e independiente por tick."""
+
+    def _touch(session_id: UUID, refreshed_at: datetime) -> bool:
+        with session_factory() as db:
+            repo = SqlAlchemyDefenseRepository(db)
+            updated = repo.touch_preparing_reservation(session_id, refreshed_at)
+            db.commit()
+            return updated
+
+    return _touch
+
+
 def build_aura_v2_session_facade(
     session: Session,
     *,
@@ -171,9 +187,11 @@ def build_aura_v2_session_facade(
     event_bus: InMemoryEventBus,
     default_max_follow_ups: int,
     preparing_ttl_seconds: float = 60.0,
+    session_factory: sessionmaker | None = None,
 ) -> AuraV2SessionFacade:
     """Ensambla AuraV2SessionFacade acoplada a la sesión DB de la petición."""
     defense_repo = SqlAlchemyDefenseRepository(session)
+    heartbeat_fn = _make_preparing_heartbeat(session_factory) if session_factory is not None else None
     return AuraV2SessionFacade(
         create_uc=CreateV2DefenseSessionUseCase(
             project_repo=SqlAlchemyProjectRepository(session),
@@ -186,6 +204,7 @@ def build_aura_v2_session_facade(
             event_bus=event_bus,
             default_max_follow_ups=default_max_follow_ups,
             preparing_ttl_seconds=preparing_ttl_seconds,
+            heartbeat_fn=heartbeat_fn,
         ),
         get_uc=GetV2DefenseSessionUseCase(
             defense_repo=defense_repo,
