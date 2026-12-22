@@ -26,6 +26,7 @@ export interface UseAuraV2DefenseSessionDeps {
   readonly onIntroStarted: () => void;
   readonly onIntroEnded: () => void;
   readonly onSessionReady: () => void;
+  readonly onSessionCompleted: (session: AuraV2DefenseSession) => void;
   readonly onSessionFailed: (reason: string) => void;
   readonly onQuestionSpeechStarted: () => void;
   readonly onQuestionSpeechEnded: () => void;
@@ -131,12 +132,25 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
 
       try {
         let session = await tutoiaApi.createV2DefenseSession(documentId, idempotencyKey, controller.signal);
-        for (let tries = 0; tries < 20 && (!session.activeQuestion || session.state === "PREPARING"); tries += 1) {
+        for (
+          let tries = 0;
+          tries < 20 && (session.state === "PREPARING" || (!session.activeQuestion && session.state !== "COMPLETED"));
+          tries += 1
+        ) {
           await waitMs(250, controller.signal);
           session = await tutoiaApi.getV2DefenseSession(session.sessionId, controller.signal);
         }
         if (abortRef.current === controller) abortRef.current = null;
         if (!mountedRef.current || runIdRef.current !== runId) return;
+
+        if (session.state === "COMPLETED") {
+          depsRef.current.stopSpeech();
+          sessionRef.current = session;
+          setDefenseSession(session);
+          setAudioIssue(null);
+          depsRef.current.onSessionCompleted(session);
+          return;
+        }
 
         if (!session.activeQuestion) {
           depsRef.current.stopSpeech();

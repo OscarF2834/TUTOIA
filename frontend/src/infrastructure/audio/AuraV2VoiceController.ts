@@ -123,6 +123,33 @@ export class AuraV2VoiceController {
     fallbackText: string,
     callbacks: AuraV2PlayCallbacks,
   ): Promise<AuraV2PlayOutcome> {
+    return this.playAuthorizedSessionAudio(
+      (signal) => this.api.synthesizeV2SessionSpeech(sessionId, signal),
+      `sesión ${sessionId}`,
+      fallbackText,
+      callbacks,
+    );
+  }
+
+  async playClosingSpeech(
+    sessionId: string,
+    fallbackText: string,
+    callbacks: AuraV2PlayCallbacks,
+  ): Promise<AuraV2PlayOutcome> {
+    return this.playAuthorizedSessionAudio(
+      (signal) => this.api.synthesizeV2ClosingSpeech(sessionId, signal),
+      `cierre ${sessionId}`,
+      fallbackText,
+      callbacks,
+    );
+  }
+
+  private async playAuthorizedSessionAudio(
+    fetchPayload: (signal: AbortSignal) => Promise<AuraV2SpeechPayload>,
+    label: string,
+    fallbackText: string,
+    callbacks: AuraV2PlayCallbacks,
+  ): Promise<AuraV2PlayOutcome> {
     if (this.disposed) return "cancelled";
     this.stop(callbacks.onTelemetry);
     const runId = ++this.activeRunId;
@@ -135,7 +162,7 @@ export class AuraV2VoiceController {
     const controller = new AbortController();
     this.activeAbort = controller;
     try {
-      const payload = await this.api.synthesizeV2SessionSpeech(sessionId, controller.signal);
+      const payload = await fetchPayload(controller.signal);
       if (this.activeAbort === controller) this.activeAbort = null;
       if (!payload || isStale()) return "cancelled";
       if (!this.audioCtx || this.audioCtx.state !== "running") return "blocked";
@@ -156,7 +183,7 @@ export class AuraV2VoiceController {
         throw error;
       }
       const reasonText = error instanceof Error ? error.message : "Proveedor de voz no disponible";
-      console.warn(`[AURA V2 TTS] Respaldo Web Speech activado para sesión ${sessionId}: ${reasonText}`);
+      console.warn(`[AURA V2 TTS] Respaldo Web Speech activado para ${label}: ${reasonText}`);
       const spokeLocally = await this.engine.playBrowserSpeech(
         fallbackText,
         this.muted,

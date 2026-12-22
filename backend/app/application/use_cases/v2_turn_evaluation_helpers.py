@@ -26,6 +26,7 @@ from app.domain.exceptions.fdc_exceptions import (
     AiResponseValidationError,
 )
 from app.domain.ports.defense_ai_ports import DefenseAiDialogPort, TurnEvaluationInput
+from app.domain.strategies.aura_v2_defense_policy import build_v2_defense_closing_message
 
 
 def assert_locked_prompt_matches_command(
@@ -200,6 +201,12 @@ def build_and_apply_v2_turn_decision(
             ),
             improvements=deduplicate_feedback_items(
                 [*[t.rubric_scores.improvements for t in all_turns], list(eval_result.improvements)]
+            ),
+            closing_message=build_v2_defense_closing_message(
+                verdict=raw_summary.verdict,
+                overall_score=overall_score,
+                student_name=project.formatted_authors_greeting(),
+                is_team=project.is_team(),
             ),
         )
         session.complete(overall_score=overall_score, summary=summary, completed_at=now)

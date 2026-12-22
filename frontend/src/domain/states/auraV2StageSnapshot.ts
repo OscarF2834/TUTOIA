@@ -59,7 +59,7 @@ export function deriveVisualStateForStage(
     case "PREPARING_DEFENSE":
       return isSummarySpeaking ? "hablando" : "analizando";
     case "DEFENSE_COMPLETED":
-      return "finalizado";
+      return isSummarySpeaking ? "hablando" : "finalizado";
     case "DEFENSE_READY_TO_LISTEN":
     case "DEFENSE_ANSWER_CAPTURED":
     case "DEFENSE_ERROR":

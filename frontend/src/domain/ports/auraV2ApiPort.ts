@@ -1,4 +1,5 @@
 import type {
+  AuraV2DefenseResults,
   AuraV2DefenseSession,
   AuraV2TranscriptionRequest,
   AuraV2ScriptId,
@@ -41,4 +42,10 @@ export interface IAuraV2ApiPort {
 
   /** Evalúa una respuesta ya transcrita. Es idempotente por `idempotencyKey`. */
   submitV2Turn(request: AuraV2TurnRequest, signal?: AbortSignal): Promise<AuraV2TurnResult>;
+
+  /** Recupera en solo lectura los resultados finales de una sesión V2 completada. */
+  getV2DefenseResults(sessionId: string, signal?: AbortSignal): Promise<AuraV2DefenseResults>;
+
+  /** Sintetiza exclusivamente el mensaje de cierre persistido de una sesión V2 completada. */
+  synthesizeV2ClosingSpeech(sessionId: string, signal?: AbortSignal): Promise<AuraV2SpeechPayload>;
 }

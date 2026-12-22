@@ -4,6 +4,7 @@ import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { AuraV2CapturePanel } from "@/presentation/components/features/v2/AuraV2CapturePanel";
 import { AuraV2DefenseCompletedCard } from "@/presentation/components/features/v2/AuraV2DefenseCompletedCard";
 import type { DefenseAudioIssue } from "@/presentation/hooks/useAuraV2DefenseSession";
+import type { AuraV2DefenseResultsState } from "@/presentation/hooks/useAuraV2DefenseResults";
 import type { AuraV2Transcription } from "@/presentation/hooks/useAuraV2Transcription";
 import type { AuraV2TurnEvaluation } from "@/presentation/hooks/useAuraV2TurnEvaluation";
 import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture";
@@ -11,6 +12,7 @@ import type { OralCapturedClip } from "@/presentation/hooks/useAuraV2OralCapture
 export interface AuraV2DefenseStageProps {
   stage: AuraV2Stage;
   session: AuraV2DefenseSession | null;
+  defenseResults: AuraV2DefenseResultsState;
   documentResult: FdcDocumentResult | null;
   isSpeaking: boolean;
   audioIssue: DefenseAudioIssue;
@@ -43,6 +45,7 @@ export interface AuraV2DefenseStageProps {
 export function AuraV2DefenseStage({
   stage,
   session,
+  defenseResults,
   documentResult,
   isSpeaking,
   audioIssue,
@@ -96,6 +99,7 @@ export function AuraV2DefenseStage({
     return (
       <AuraV2DefenseCompletedCard
         projectTitle={projectTitle}
+        resultsState={defenseResults}
         onNewDocument={onNewDocument}
         onBackToWelcome={onBackToWelcome}
       />

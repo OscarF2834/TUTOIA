@@ -1,9 +1,6 @@
 import type {
-  AuraV2DefenseSession,
-  AuraV2TranscriptionRequest,
-  AuraV2ScriptId,
-  AuraV2SseEvent,
-  AuraV2SpeechPayload, AuraV2TurnRequest, AuraV2TurnResult,
+  AuraV2DefenseResults, AuraV2DefenseSession, AuraV2TranscriptionRequest, AuraV2ScriptId,
+  AuraV2SseEvent, AuraV2SpeechPayload, AuraV2TurnRequest, AuraV2TurnResult,
 } from "@/domain/models/auraV2";
 import type {
   ActaExportFormat,
@@ -34,6 +31,9 @@ import {
   requestV2SpeechSynthesis,
 } from "@/infrastructure/api/auraV2ApiClient";
 import { requestV2SubmitTurn } from "@/infrastructure/api/auraV2TurnApiClient";
+import {
+  requestV2ClosingSpeechSynthesis, requestV2DefenseResults,
+} from "@/infrastructure/api/auraV2ResultsApiClient";
 import {
   httpRequest,
   requestBlobWithHeaders,
@@ -242,6 +242,14 @@ export class TutoiaApiFacade
 
   submitV2Turn(request: AuraV2TurnRequest, signal?: AbortSignal): Promise<AuraV2TurnResult> {
     return requestV2SubmitTurn(request, signal);
+  }
+
+  getV2DefenseResults(sessionId: string, signal?: AbortSignal): Promise<AuraV2DefenseResults> {
+    return requestV2DefenseResults(sessionId, signal);
+  }
+
+  synthesizeV2ClosingSpeech(sessionId: string, signal?: AbortSignal): Promise<AuraV2SpeechPayload> {
+    return requestV2ClosingSpeechSynthesis(sessionId, signal);
   }
 }
 

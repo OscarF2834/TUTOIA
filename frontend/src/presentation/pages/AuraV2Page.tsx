@@ -33,11 +33,10 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
     experience.stage === "DEFENSE_REQUESTING_PERMISSION" ||
     experience.stage === "DEFENSE_LISTENING" ||
     experience.stage === "DEFENSE_PROCESSING_AUDIO" ||
-    experience.stage === "DEFENSE_EVALUATING_TURN" ||
-    experience.stage === "DEFENSE_COMPLETED";
+    experience.stage === "DEFENSE_EVALUATING_TURN";
   const stageLabel =
     experience.stage === "DEFENSE_COMPLETED"
-      ? "Etapa 5 · Sustentación finalizada"
+      ? "Etapa 6 · Resultados finales"
       : isDefenseStage
         ? "Etapa 5 · Sustentación oral"
     : isAwaitingConfirm
@@ -83,7 +82,11 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
                     : experience.stage === "DEFENSE_EVALUATING_TURN"
                       ? "Revisando tu respuesta para continuar"
                       : experience.stage === "DEFENSE_COMPLETED"
-                        ? "Has completado tu sustentación oral"
+                        ? experience.defenseResults.status === "loading"
+                          ? "Cargando resultados finales"
+                          : experience.defenseResults.isSpeakingClosing
+                            ? "Presentando resultados finales"
+                            : "Has completado tu sustentación oral"
                         : undefined
           }
         />
@@ -92,8 +95,9 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
           <AuraV2DefenseStage
             stage={experience.stage}
             session={experience.defenseSession}
+            defenseResults={experience.defenseResults}
             documentResult={experience.analysisResult}
-            isSpeaking={experience.isSummarySpeaking || experience.isDefenseVoiceBusy}
+            isSpeaking={experience.isSummarySpeaking || experience.isDefenseVoiceBusy || experience.defenseResults.isSpeakingClosing}
             audioIssue={experience.defenseAudioIssue}
             lastNotice={experience.lastNotice}
             captureState={experience.oralCapture}
@@ -163,13 +167,15 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
         <div className="mt-4">
           <AuraV2ControlDock
             isMuted={experience.isMuted}
-            isSpeaking={isSpeakingNow || experience.isDefenseVoiceBusy}
+            isSpeaking={isSpeakingNow || experience.isDefenseVoiceBusy || experience.defenseResults.isSpeakingClosing}
             isPreparing={
               isPreparingVoice ||
               isAnalyzing ||
               experience.stage === "PREPARING_DEFENSE" ||
               experience.stage === "DEFENSE_ERROR" ||
               experience.isDefenseVoiceBusy ||
+              experience.defenseResults.isSpeakingClosing ||
+              (experience.stage === "DEFENSE_COMPLETED" && experience.defenseResults.status !== "ready") ||
               isCaptureBusy
             }
             voiceStatus={experience.voiceStatus}

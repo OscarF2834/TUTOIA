@@ -56,6 +56,8 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_TURN_FAILED" }
   | { readonly type: "DEFENSE_TURN_ADVANCED" }
   | { readonly type: "DEFENSE_TURN_COMPLETED" }
+  | { readonly type: "DEFENSE_CLOSING_SPEECH_STARTED" }
+  | { readonly type: "DEFENSE_CLOSING_SPEECH_ENDED" }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export function createInitialAuraV2Snapshot(): AuraV2MachineSnapshot {

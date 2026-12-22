@@ -164,6 +164,9 @@ def test_v2_results_consolidation_readonly_and_closing_tts(tmp_path: Path) -> No
         "Mejora Q2-MAIN.",
     ]
     assert body["closing_message"]
+    assert "pdf o word" not in body["closing_message"].casefold()
+    assert "descarga el acta" not in body["closing_message"].casefold()
+    assert "descarguen el acta" not in body["closing_message"].casefold()
     assert body["human_in_the_loop_notice"]
 
     # POST /results/speech locuta únicamente closing_message persistido (ignora texto arbitrario).

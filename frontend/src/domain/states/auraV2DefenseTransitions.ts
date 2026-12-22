@@ -100,8 +100,20 @@ export function transitionDefenseStage(
         ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, false)
         : current;
     case "DEFENSE_TURN_COMPLETED":
-      return current.stage === "DEFENSE_EVALUATING_TURN"
+      return current.stage === "DEFENSE_EVALUATING_TURN" ||
+        current.stage === "PREPARING_DEFENSE" ||
+        current.stage === "DEFENSE_ACTIVE" ||
+        current.stage === "DEFENSE_READY_TO_LISTEN" ||
+        current.stage === "DEFENSE_ANSWER_CAPTURED"
         ? buildSnapshot("DEFENSE_COMPLETED", true, false, null, false)
+        : current;
+    case "DEFENSE_CLOSING_SPEECH_STARTED":
+      return current.stage === "DEFENSE_COMPLETED"
+        ? buildSnapshot("DEFENSE_COMPLETED", true, false, current.lastNotice, true)
+        : current;
+    case "DEFENSE_CLOSING_SPEECH_ENDED":
+      return current.stage === "DEFENSE_COMPLETED"
+        ? buildSnapshot("DEFENSE_COMPLETED", true, false, current.lastNotice, false)
         : current;
     default:
       return null;

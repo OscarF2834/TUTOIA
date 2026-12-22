@@ -4,6 +4,7 @@ import {
   applyTurnResultToSession,
   classifyTurnFailure,
   isSameActivePrompt,
+  pickMostAdvancedSession,
   TURN_MESSAGES,
 } from "@/domain/rules/auraV2TurnRules";
 import { ApiHttpError } from "@/infrastructure/api/httpClient";
@@ -137,7 +138,9 @@ export function useAuraV2TurnEvaluation(deps: UseAuraV2TurnEvaluationDeps) {
         // La sesión avanzó: si el turno fue el nuestro, la misma clave devuelve su resultado.
         const confirmed = await tutoiaApi.submitV2Turn(request, controller.signal);
         if (isStale()) return;
-        confirm(applyTurnResultToSession(session, confirmed), false);
+        const fromTurn = applyTurnResultToSession(session, confirmed);
+        const winning = pickMostAdvancedSession(fresh, fromTurn);
+        confirm(winning, winning === fresh && fresh !== fromTurn);
       } catch (error) {
         if (isStale() || isCancelled()) return;
         if (classifyTurnFailure(error) !== "reconcile") {
@@ -156,7 +159,9 @@ export function useAuraV2TurnEvaluation(deps: UseAuraV2TurnEvaluationDeps) {
     try {
       const turn = await tutoiaApi.submitV2Turn(request, controller.signal);
       if (isStale()) return;
-      confirm(applyTurnResultToSession(session, turn), false);
+      const fromTurn = applyTurnResultToSession(session, turn);
+      const winning = pickMostAdvancedSession(session, fromTurn);
+      confirm(winning, winning === session && turn.idempotentReused);
     } catch (error) {
       if (isStale() || isCancelled()) return;
       if (!timedOut && classifyTurnFailure(error) === "reconcile") await reconcile();

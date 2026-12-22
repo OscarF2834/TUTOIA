@@ -67,6 +67,24 @@ export function isSessionCompleted(session: AuraV2DefenseSession): boolean {
   return session.state === "COMPLETED";
 }
 
+/** Evita que un reintento idempotente histórico haga retroceder una sesión más avanzada o completada. */
+export function pickMostAdvancedSession(
+  current: AuraV2DefenseSession,
+  candidate: AuraV2DefenseSession,
+): AuraV2DefenseSession {
+  if (current.state === "COMPLETED") return current;
+  if (candidate.state === "COMPLETED") return candidate;
+  if (candidate.currentQuestionIndex < current.currentQuestionIndex) return current;
+  if (
+    candidate.currentQuestionIndex === current.currentQuestionIndex &&
+    Boolean(current.activeQuestion?.isFollowUp) &&
+    !candidate.activeQuestion?.isFollowUp
+  ) {
+    return current;
+  }
+  return candidate;
+}
+
 export const TURN_MESSAGES = {
   retry: "No fue posible evaluar tu respuesta. Tu grabación y su transcripción siguen disponibles; puedes reintentar.",
   busy: "AURA todavía está procesando tu respuesta. Espera unos segundos y reintenta.",

@@ -35,7 +35,7 @@ export function useAuraV2Experience() {
   const confirmPromptRunIdRef = useRef(0);
 
   const voice = useAuraV2VoicePlayback();
-  const { playScript, playSessionSpeech, stopSpeech, markAudioUnavailable, toggleMute } = voice;
+  const { playScript, playSessionSpeech, playClosingSpeech, stopSpeech, markAudioUnavailable, toggleMute } = voice;
   const playReadyPromptRef = useRef<(doc: FdcDocumentResult | null) => Promise<void>>(async () => {});
   const confirmRef = useRef<ReturnType<typeof useAuraV2Confirmation> | null>(null);
   const startDefenseRef = useRef<(docId: string) => Promise<void>>(async () => {});
@@ -166,11 +166,13 @@ export function useAuraV2Experience() {
 
   const defenseFlow = useAuraV2DefenseFlow({
     stageRef,
+    isCompletedStage: snapshot.stage === "DEFENSE_COMPLETED",
     isSummarySpeakingRef,
     telemetryRef: voice.telemetryRef,
     dispatch,
     playScript,
     playSessionSpeech,
+    playClosingSpeech,
     stopSpeech,
   });
   startDefenseRef.current = defenseFlow.startDefense;
@@ -253,6 +255,7 @@ export function useAuraV2Experience() {
     completedDocId: analysis.completedDocId,
     metadataStatus: analysis.metadataStatus,
     defenseSession: defenseFlow.defenseSession,
+    defenseResults: defenseFlow.defenseResults,
     isDefenseVoiceBusy: defenseFlow.isDefenseVoiceBusy,
     defenseAudioIssue: defenseFlow.defenseAudioIssue,
     oralCapture: defenseFlow.oralCapture,
@@ -266,9 +269,13 @@ export function useAuraV2Experience() {
       if (
         st === "ANALYZING_DOCUMENT" || st === "PREPARING_DEFENSE" || st === "DEFENSE_ERROR" ||
         st === "DEFENSE_REQUESTING_PERMISSION" || st === "DEFENSE_LISTENING" || st === "DEFENSE_PROCESSING_AUDIO" ||
-        st === "DEFENSE_EVALUATING_TURN" || st === "DEFENSE_COMPLETED"
+        st === "DEFENSE_EVALUATING_TURN"
       ) return;
-      if (st === "DEFENSE_ACTIVE" || st === "DEFENSE_READY_TO_LISTEN" || st === "DEFENSE_ANSWER_CAPTURED") {
+      if (st === "DEFENSE_COMPLETED") {
+        if (defenseFlow.defenseResults.status === "ready" && !defenseFlow.defenseResults.isSpeakingClosing) {
+          defenseFlow.defenseResults.replayClosingSpeech();
+        }
+      } else if (st === "DEFENSE_ACTIVE" || st === "DEFENSE_READY_TO_LISTEN" || st === "DEFENSE_ANSWER_CAPTURED") {
         defenseFlow.replayDefenseQuestion();
       } else if (st === "AWAITING_READY_CONFIRM") void playReadyPromptRef.current(analysis.analysisResult);
       else if (st === "DOCUMENT_SUMMARY") {

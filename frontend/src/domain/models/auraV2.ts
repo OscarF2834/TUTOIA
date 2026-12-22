@@ -201,3 +201,30 @@ export interface AuraV2TurnResult {
   readonly activeQuestion: AuraV2ActiveQuestion | null;
   readonly idempotentReused: boolean;
 }
+
+export type AuraV2Verdict = "APROBADO" | "APLAZADO" | "NO_APROBADO";
+
+export interface AuraV2ResultCriterion {
+  readonly code: string;
+  readonly label: string;
+  readonly weight: number;
+  readonly averageScore: number;
+}
+
+export interface AuraV2DefenseResults {
+  readonly sessionId: string;
+  readonly documentId: string;
+  readonly state: string;
+  readonly juryProfile: string;
+  readonly totalQuestions: number;
+  readonly totalTurnsEvaluated: number;
+  readonly overallScore: number;
+  readonly verdict: AuraV2Verdict;
+  readonly criteria: readonly AuraV2ResultCriterion[];
+  readonly criteriaAverages: Readonly<Record<string, number>>;
+  readonly strengths: readonly string[];
+  readonly improvements: readonly string[];
+  readonly closingMessage: string;
+  readonly humanInTheLoopNotice: string;
+  readonly completedAt: string | null;
+}

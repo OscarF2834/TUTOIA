@@ -1,7 +1,7 @@
 """Política académica exclusiva de TutoIA V2: exactamente 3 preguntas principales sobre F-DC-125."""
 from dataclasses import dataclass
 
-from app.domain.entities.defense_enums import JuryProfile
+from app.domain.entities.defense_enums import JuryProfile, Verdict
 from app.domain.entities.project import Project
 from app.domain.strategies.jury_profile_strategy import JuryProfileStrategy
 
@@ -109,3 +109,41 @@ class AuraV2DefensePolicy:
             "source_section legible del F-DC-125 y hasta 50 términos técnicos del proyecto para custom_vocabulary."
             f"{team_note}"
         )
+
+
+_V2_VERDICT_LABELS: dict[Verdict, str] = {
+    Verdict.APROBADO: "APROBADO",
+    Verdict.APLAZADO: "APLAZADO",
+    Verdict.NO_APROBADO: "NO APROBADO",
+}
+
+_V2_CLOSING_TEMPLATES: dict[Verdict, tuple[str, str]] = {
+    Verdict.APROBADO: (
+        "Excelente cierre, {name}. Has concluido tu sustentación ante AURA con una calificación preliminar de {score:.2f} sobre 5.00, correspondiente al concepto {verdict_label}. Revisa en pantalla el desglose por criterios, tus fortalezas y oportunidades de mejora, y valida estos resultados con el jurado docente UTS para el registro definitivo.",
+        "Excelente cierre, {name}. Han concluido su sustentación ante AURA con una calificación preliminar de {score:.2f} sobre 5.00, correspondiente al concepto {verdict_label}. Revisen en pantalla el desglose por criterios, sus fortalezas y oportunidades de mejora, y validen estos resultados con el jurado docente UTS para el registro definitivo.",
+    ),
+    Verdict.APLAZADO: (
+        "Buen esfuerzo, {name}. Has concluido tu sustentación ante AURA con una calificación preliminar de {score:.2f} sobre 5.00, correspondiente al concepto {verdict_label}. Revisa en pantalla el desglose por criterios y tus oportunidades de mejora para fortalecer tu proyecto con tu director, y valida estas observaciones con el jurado docente UTS.",
+        "Buen esfuerzo, {name}. Han concluido su sustentación ante AURA con una calificación preliminar de {score:.2f} sobre 5.00, correspondiente al concepto {verdict_label}. Revisen en pantalla el desglose por criterios y sus oportunidades de mejora para fortalecer su proyecto con su director, y validen estas observaciones con el jurado docente UTS.",
+    ),
+    Verdict.NO_APROBADO: (
+        "Gracias por tu participación, {name}. Has concluido tu sustentación ante AURA con una calificación preliminar de {score:.2f} sobre 5.00, correspondiente al concepto {verdict_label}. Revisa en pantalla cada criterio y las oportunidades de mejora junto con tu director de proyecto, y solicita retroalimentación al jurado docente UTS antes de una nueva práctica.",
+        "Gracias por su participación, {name}. Han concluido su sustentación ante AURA con una calificación preliminar de {score:.2f} sobre 5.00, correspondiente al concepto {verdict_label}. Revisen en pantalla cada criterio y las oportunidades de mejora junto con su director de proyecto, y soliciten retroalimentación al jurado docente UTS antes de una nueva práctica.",
+    ),
+}
+
+
+def build_v2_defense_closing_message(
+    verdict: Verdict,
+    overall_score: float,
+    student_name: str = "estudiante",
+    is_team: bool = False,
+) -> str:
+    """Genera el mensaje de cierre exclusivo de V2 sin anunciar descargas de actas no disponibles."""
+    singular, plural = _V2_CLOSING_TEMPLATES[verdict]
+    template = plural if is_team else singular
+    return template.format(
+        name=student_name.strip() or "estudiante",
+        score=overall_score,
+        verdict_label=_V2_VERDICT_LABELS[verdict],
+    )
