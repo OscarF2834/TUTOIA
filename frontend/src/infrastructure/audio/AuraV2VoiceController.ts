@@ -6,6 +6,7 @@ import type {
 } from "@/domain/models/auraV2";
 import type { IAuraV2ApiPort } from "@/domain/ports/auraV2ApiPort";
 import { getAuraV2FallbackText } from "@/domain/rules/auraV2Scripts";
+import { ApiHttpError } from "@/infrastructure/api/httpClient";
 import {
   AuraV2PlaybackEngine,
   type PlaybackEngineCallbacks,
@@ -144,6 +145,16 @@ export class AuraV2VoiceController {
       if (this.activeAbort === controller) this.activeAbort = null;
       if (isStale()) return "cancelled";
       if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      // Nunca degradar a Web Speech ante errores semánticos de sesión (404/409).
+      const httpStatus =
+        error instanceof ApiHttpError
+          ? error.status
+          : typeof error === "object" && error !== null && "status" in error
+            ? (error as { status?: unknown }).status
+            : null;
+      if (httpStatus === 404 || httpStatus === 409) {
+        throw error;
+      }
       const reasonText = error instanceof Error ? error.message : "Proveedor de voz no disponible";
       console.warn(`[AURA V2 TTS] Respaldo Web Speech activado para sesión ${sessionId}: ${reasonText}`);
       const spokeLocally = await this.engine.playBrowserSpeech(

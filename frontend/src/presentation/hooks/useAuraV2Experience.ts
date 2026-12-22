@@ -174,9 +174,10 @@ export function useAuraV2Experience() {
     onSessionFailed: (reason) => dispatch({ type: "DEFENSE_SESSION_FAILED", reason }),
     onQuestionSpeechStarted: () => dispatch({ type: "DEFENSE_QUESTION_SPEECH_STARTED" }),
     onQuestionSpeechEnded: () => dispatch({ type: "DEFENSE_QUESTION_SPEECH_ENDED" }),
+    onQuestionAudioUnavailable: (reason) => dispatch({ type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE", reason }),
   });
   startDefenseRef.current = defense.startDefense;
-  const { resetDefense, cancelDefense, replayActiveQuestion } = defense;
+  const { resetDefense, cancelDefense, replayActiveQuestion, clearAudioIssue } = defense;
 
   playReadyPromptRef.current = async (doc: FdcDocumentResult | null) => {
     const runId = ++confirmPromptRunIdRef.current;
@@ -259,13 +260,21 @@ export function useAuraV2Experience() {
     completedDocId: analysis.completedDocId,
     metadataStatus: analysis.metadataStatus,
     defenseSession: defense.defenseSession,
+    isDefenseVoiceBusy: defense.isVoiceBusy,
+    defenseAudioIssue: defense.audioIssue,
     readySpeechParams,
     confirmMicStatus: confirmation.micStatus,
     confirmMicSupported: confirmation.isSupported,
     confirmInterimTranscript: confirmation.interimTranscript,
     handleToggleMute: toggleMute,
     handleReplay: () => {
-      if (snapshot.stage === "ANALYZING_DOCUMENT" || snapshot.stage === "PREPARING_DEFENSE") return;
+      if (
+        snapshot.stage === "ANALYZING_DOCUMENT" ||
+        snapshot.stage === "PREPARING_DEFENSE" ||
+        snapshot.stage === "DEFENSE_ERROR"
+      ) {
+        return;
+      }
       if (snapshot.stage === "DEFENSE_ACTIVE" || snapshot.stage === "DEFENSE_READY_TO_LISTEN") {
         replayActiveQuestion();
       } else if (snapshot.stage === "AWAITING_READY_CONFIRM") {
@@ -302,6 +311,10 @@ export function useAuraV2Experience() {
       void startDefenseRef.current(docId);
     },
     handleReplayDefenseQuestion: replayActiveQuestion,
+    handleContinueReadingDefense: () => {
+      clearAudioIssue();
+      dispatch({ type: "DEFENSE_CONTINUE_READING" });
+    },
     handleBackToWelcome,
   };
 }

@@ -10,6 +10,7 @@ from app.application.use_cases.synthesize_v2_speech import (
     _attach_browser_fallback_hint,
 )
 from app.domain.entities.defense_enums import DefenseStateStatus
+from app.domain.exceptions.aura_v2_exceptions import InvalidV2ScriptParamsError
 from app.domain.exceptions.defense_exceptions import (
     DefenseSessionNotFoundError,
     InvalidDefenseStateTransitionError,
@@ -56,15 +57,27 @@ class SynthesizeV2SessionSpeechUseCase:
                 message=f"No existe la sesión de sustentación V2 '{session_id}'.",
                 context={"session_id": str(session_id)},
             )
-        if session.state == DefenseStateStatus.PREPARING or not session.planned_questions:
+        if (
+            session.state in (DefenseStateStatus.PREPARING, DefenseStateStatus.COMPLETED)
+            or not session.planned_questions
+        ):
             raise InvalidDefenseStateTransitionError(
-                message="La sesión V2 aún se está preparando y no tiene una pregunta activa lista.",
+                message="La sesión V2 no se encuentra en un estado válido para sintetizar la pregunta activa.",
                 context={"session_id": str(session_id), "state": session.state.value},
             )
 
         turns = self._defense_repo.list_turns(session_id)
         raw_text = session.active_prompt_text(turns)
-        spoken_text = self._normalizer(raw_text)[:MAX_SESSION_SPEECH_CHARS].strip()
+        spoken_text = self._normalizer(raw_text).strip()
+        if not spoken_text or len(spoken_text) > MAX_SESSION_SPEECH_CHARS:
+            raise InvalidV2ScriptParamsError(
+                message="La pregunta activa normalizada excede el límite permitido para síntesis de voz.",
+                context={
+                    "session_id": str(session_id),
+                    "max_normalized_chars": MAX_SESSION_SPEECH_CHARS,
+                    "actual_chars": len(spoken_text),
+                },
+            )
         script_tag = f"SESSION_Q{session.current_question_index + 1}"
 
         try:

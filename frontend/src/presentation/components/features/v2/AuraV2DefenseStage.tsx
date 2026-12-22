@@ -1,16 +1,19 @@
-import { AlertTriangle, BookOpen, Loader2, Mic, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
+import { AlertTriangle, BookOpen, CheckCircle2, Loader2, Mic, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
 import type { AuraV2DefenseSession, AuraV2Stage } from "@/domain/models/auraV2";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
+import type { DefenseAudioIssue } from "@/presentation/hooks/useAuraV2DefenseSession";
 
 export interface AuraV2DefenseStageProps {
   stage: AuraV2Stage;
   session: AuraV2DefenseSession | null;
   documentResult: FdcDocumentResult | null;
   isSpeaking: boolean;
+  audioIssue: DefenseAudioIssue;
   lastNotice: string | null;
   onCancelPreparing: () => void;
   onRetryStart: () => void;
   onReplayQuestion: () => void;
+  onContinueReading: () => void;
   onNewDocument: () => void;
   onBackToWelcome: () => void;
 }
@@ -20,10 +23,12 @@ export function AuraV2DefenseStage({
   session,
   documentResult,
   isSpeaking,
+  audioIssue,
   lastNotice,
   onCancelPreparing,
   onRetryStart,
   onReplayQuestion,
+  onContinueReading,
   onNewDocument,
   onBackToWelcome,
 }: AuraV2DefenseStageProps) {
@@ -129,12 +134,35 @@ export function AuraV2DefenseStage({
           {question.questionText}
         </p>
 
-        <div className="mt-4 flex justify-center">
+        <div className="mt-4 flex flex-col items-center gap-3">
           {isReadyToListen ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-1 text-xs text-emerald-200">
               <Mic className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Preparado para escuchar tu respuesta</span>
             </span>
+          ) : audioIssue ? (
+            <div className="w-full rounded-xl border border-amber-400/30 bg-amber-950/25 px-4 py-3 text-xs text-amber-100/95">
+              <p>{lastNotice ?? "El audio de la pregunta no pudo reproducirse automáticamente."}</p>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSpeaking}
+                  onClick={onReplayQuestion}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/50 bg-cyan-500/20 px-4 py-1.5 font-medium text-cyan-50 transition hover:bg-cyan-400/30 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Escuchar pregunta</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onContinueReading}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-4 py-1.5 font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Continuar leyendo</span>
+                </button>
+              </div>
+            </div>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-1 text-xs text-cyan-200">
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />

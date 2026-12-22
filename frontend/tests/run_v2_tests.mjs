@@ -121,6 +121,11 @@ async function runStateMachineTests() {
   assert.equal(s.stage, "PREPARING_DEFENSE");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_SESSION_READY" });
   assert.equal(s.stage, "DEFENSE_ACTIVE");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE", reason: "audio bloqueado" });
+  assert.equal(s.stage, "DEFENSE_ACTIVE");
+  assert.equal(s.lastNotice, "audio bloqueado");
+  s = sm.transitionAuraV2State(s, { type: "DEFENSE_CONTINUE_READING" });
+  assert.equal(s.stage, "DEFENSE_READY_TO_LISTEN");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_STARTED" });
   assert.equal(s.visualState, "hablando");
   s = sm.transitionAuraV2State(s, { type: "DEFENSE_QUESTION_SPEECH_ENDED" });
@@ -492,7 +497,29 @@ async function runVoiceControllerTests() {
   assert.equal(rSessionFallback, "browser");
   assert.ok(spokenTexts.some((t) => t.includes("problemática central")));
 
-  console.log("[PASS] AuraV2VoiceController: dedup, autoplay, fallback, session TTS, abort y dispose");
+  // 404 y 409 en TTS de sesión NO deben caer a Web Speech API.
+  const { ApiHttpError } = await import(
+    bundleModule("src/infrastructure/api/httpClient.ts", "http_client.mjs")
+  );
+  const spokenBeforeSemanticErr = spokenTexts.length;
+  for (const statusCode of [404, 409]) {
+    const semanticErrApi = {
+      async synthesizeV2Speech() {
+        throw new Error("unused");
+      },
+      async synthesizeV2SessionSpeech() {
+        throw new ApiHttpError(statusCode, `HTTP_${statusCode}`, "Estado inválido");
+      },
+    };
+    const cSemantic = new AuraV2VoiceController(semanticErrApi);
+    await assert.rejects(
+      () => cSemantic.playSessionSpeech("sess-bad", "No debe leerse", { onTelemetry() {}, onPlaybackStart() {} }),
+      (err) => err.status === statusCode,
+    );
+  }
+  assert.equal(spokenTexts.length, spokenBeforeSemanticErr, "404/409 nunca deben activar Web Speech");
+
+  console.log("[PASS] AuraV2VoiceController: dedup, autoplay, fallback, session TTS (sin fallback 404/409), abort y dispose");
 }
 
 try {

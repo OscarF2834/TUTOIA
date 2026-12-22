@@ -236,6 +236,61 @@ def test_v2_session_speech_synthesizes_db_active_question_and_handles_provider_e
     assert fail_resp.headers.get("x-tutoia-speech-fallback") == "browser_speech_synthesis"
 
 
+def test_v2_session_speech_rejects_completed_and_overlong_questions_without_truncation(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+    from datetime import datetime, timezone
+    from uuid import UUID
+    from app.domain.entities.defense_enums import Verdict
+    from app.domain.entities.defense_session import FinalDefenseSummary
+
+    client, container, _analyzer, _planner = _make_v2_test_env(tmp_path)
+    doc_id = _seed_fdc_document(container, FdcType.FDC_125)
+    session_id = client.post("/api/v2/aura/sessions", json={"document_id": doc_id}).json()["session_id"]
+
+    # Pregunta activa > 900 caracteres -> 422 (sin truncamiento silencioso).
+    with container.session_factory() as db:
+        repo = SqlAlchemyDefenseRepository(db)
+        session = repo.get_session(UUID(session_id))
+        assert session is not None
+        session.planned_questions[0] = replace(
+            session.planned_questions[0],
+            question_text="¿" + ("explicación académica detallada " * 40) + "?",
+        )
+        repo.update_session(session)
+        db.commit()
+
+    too_long = client.post(f"/api/v2/aura/sessions/{session_id}/speech")
+    assert too_long.status_code == 422
+
+    # Sesión COMPLETED -> 409 Conflict.
+    with container.session_factory() as db:
+        repo = SqlAlchemyDefenseRepository(db)
+        session = repo.get_session(UUID(session_id))
+        assert session is not None
+        session.planned_questions[0] = replace(session.planned_questions[0], question_text="¿Pregunta corta válida?")
+        session.mark_speech_delivered()
+        session.begin_turn_evaluation()
+        session.complete(
+            4.2,
+            FinalDefenseSummary(
+                verdict=Verdict.APROBADO,
+                criteria_averages={"pertinencia": 4.2},
+                strengths=["Claro"],
+                improvements=["Ninguna"],
+                closing_message="Felicitaciones.",
+                human_in_the_loop_notice="Aviso.",
+            ),
+            datetime.now(timezone.utc),
+        )
+        repo.update_session(session)
+        db.commit()
+
+    completed_resp = client.post(f"/api/v2/aura/sessions/{session_id}/speech")
+    assert completed_resp.status_code == 409
+
+
 def test_incremental_migration_adds_v2_columns_to_legacy_sqlite(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy.db"
     engine = create_engine(f"sqlite:///{db_path.as_posix()}")

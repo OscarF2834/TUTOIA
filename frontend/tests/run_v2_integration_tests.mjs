@@ -295,11 +295,21 @@ export async function runExperienceIntegrationTests() {
     globalThis.__GET_V2_SESSION__ = async () => {
       throw new Error("no poll expected");
     };
+    let sessionSpeechOutcome = "blocked";
+    let holdSessionSpeech = null;
     globalThis.__PLAY_SESSION_SPEECH__ = async (sid, text, hooks) => {
       sessionSpeechCalls.push({ sid, text });
-      hooks?.onStarted?.();
-      hooks?.onFinished?.("tts");
-      return "tts";
+      if (holdSessionSpeech) {
+        await holdSessionSpeech;
+      }
+      if (sessionSpeechOutcome instanceof Error) {
+        throw sessionSpeechOutcome;
+      }
+      if (sessionSpeechOutcome === "tts" || sessionSpeechOutcome === "browser") {
+        hooks?.onStarted?.();
+        hooks?.onFinished?.(sessionSpeechOutcome);
+      }
+      return sessionSpeechOutcome;
     };
     globalThis.__PLAY_SCRIPT__ = async (scriptId, _params, opts) => {
       speechCalls.push(scriptId);
@@ -391,26 +401,46 @@ export async function runExperienceIntegrationTests() {
     assert.equal(h.current.stage, "DEFENSE_ERROR", "Fallo al crear sesión debe mostrar DEFENSE_ERROR");
     assert.equal(sessionCalls.length, 1);
 
-    // Reintentar usa EXACTAMENTE la misma Idempotency-Key y completa Pregunta 1 sin activar mic.
+    // En DEFENSE_ERROR, pulsar Repetir NO debe reproducir REQUEST_FDC_125.
+    const speechCountInError = speechCalls.length;
+    h.current.handleReplay();
+    assert.equal(speechCalls.length, speechCountInError, "DEFENSE_ERROR no debe disparar REQUEST_FDC_125");
+
+    // Reintentar con audio bloqueado: misma Idempotency-Key y NO pasa automáticamente a READY_TO_LISTEN.
+    sessionSpeechOutcome = "blocked";
     h.current.handleRetryDefense();
     await new Promise((r) => setTimeout(r, 25));
     h.render();
     assert.equal(sessionCalls.length, 2);
     assert.equal(sessionCalls[0].key, sessionCalls[1].key, "Reintento debe conservar la misma Idempotency-Key");
-    assert.equal(h.current.stage, "DEFENSE_READY_TO_LISTEN");
-    assert.equal(h.current.defenseSession.activeQuestion.index, 0);
-    assert.equal(sessionSpeechCalls.length, 1);
-    assert.equal(micStartCount, micBeforeConfirm, "No debe activar micrófono automáticamente tras Pregunta 1");
+    assert.equal(h.current.stage, "DEFENSE_ACTIVE", "Audio bloqueado NO debe pasar automáticamente a READY_TO_LISTEN");
+    assert.equal(h.current.defenseAudioIssue, "blocked");
+    assert.equal(micStartCount, micBeforeConfirm, "No debe activar micrófono automáticamente");
 
-    // Repetir pregunta NO crea otra sesión.
-    h.current.handleReplay();
-    await new Promise((r) => setTimeout(r, 15));
+    // Acción explícita «Continuar leyendo» sí pasa a DEFENSE_READY_TO_LISTEN.
+    h.current.handleContinueReadingDefense();
     h.render();
+    assert.equal(h.current.stage, "DEFENSE_READY_TO_LISTEN");
+
+    // Mientras Repetir está en vuelo (síntesis/reproducción), un segundo clic queda bloqueado.
+    let releaseSpeech;
+    holdSessionSpeech = new Promise((r) => { releaseSpeech = r; });
+    sessionSpeechOutcome = "tts";
+    h.current.handleReplay();
+    h.render();
+    assert.equal(h.current.isDefenseVoiceBusy, true);
+    h.current.handleReplayDefenseQuestion();
+    assert.equal(sessionSpeechCalls.length, 2, "Segundo clic de Repetir durante solicitud debe bloquearse");
+    releaseSpeech();
+    holdSessionSpeech = null;
+    await new Promise((r) => setTimeout(r, 20));
+    h.render();
+    assert.equal(h.current.isDefenseVoiceBusy, false);
+    assert.equal(h.current.stage, "DEFENSE_READY_TO_LISTEN");
     assert.equal(sessionCalls.length, 2);
-    assert.equal(sessionSpeechCalls.length, 2);
     h.unmount();
 
-    console.log("[PASS] useAuraV2Experience integración: bienvenida única, confirmación, inicio real 5.2, idempotencia y replay");
+    console.log("[PASS] useAuraV2Experience integración: 5.2.1 audio bloqueado, bloqueo Repetir, DEFENSE_ERROR y replay");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

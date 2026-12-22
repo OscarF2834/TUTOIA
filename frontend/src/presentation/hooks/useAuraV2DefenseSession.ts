@@ -4,6 +4,8 @@ import { ApiHttpError } from "@/infrastructure/api/httpClient";
 import { tutoiaApi } from "@/infrastructure/api/TutoiaApiFacade";
 import type { PlayScriptHooks } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
+export type DefenseAudioIssue = "blocked" | "failed" | null;
+
 export interface UseAuraV2DefenseSessionDeps {
   readonly playScript: (
     scriptId: AuraV2ScriptId,
@@ -22,6 +24,7 @@ export interface UseAuraV2DefenseSessionDeps {
   readonly onSessionFailed: (reason: string) => void;
   readonly onQuestionSpeechStarted: () => void;
   readonly onQuestionSpeechEnded: () => void;
+  readonly onQuestionAudioUnavailable: (reason: string) => void;
 }
 
 function generateStableKey(documentId: string): string {
@@ -52,15 +55,23 @@ function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 
 export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
   const [defenseSession, setDefenseSession] = useState<AuraV2DefenseSession | null>(null);
+  const [isVoiceBusy, setIsVoiceBusy] = useState(false);
+  const [audioIssue, setAudioIssue] = useState<DefenseAudioIssue>(null);
 
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const voiceBusyRef = useRef(false);
   const keysByDocRef = useRef<Map<string, string>>(new Map());
   const sessionRef = useRef<AuraV2DefenseSession | null>(null);
   sessionRef.current = defenseSession;
   const depsRef = useRef(deps);
   depsRef.current = deps;
+
+  const setBusy = useCallback((busy: boolean) => {
+    voiceBusyRef.current = busy;
+    if (mountedRef.current) setIsVoiceBusy(busy);
+  }, []);
 
   const getOrCreateIdempotencyKey = useCallback((documentId: string): string => {
     const existing = keysByDocRef.current.get(documentId);
@@ -70,21 +81,62 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
     return created;
   }, []);
 
-  const narrateActiveQuestion = useCallback(async (session: AuraV2DefenseSession, expectedRunId: number) => {
-    const activeQ = session.activeQuestion;
-    if (!activeQ) return;
-    const outcome = await depsRef.current.playSessionSpeech(session.sessionId, activeQ.questionText, {
-      onStarted: () => {
-        if (mountedRef.current && runIdRef.current === expectedRunId) {
-          depsRef.current.onQuestionSpeechStarted();
+  const narrateActiveQuestion = useCallback(
+    async (session: AuraV2DefenseSession, expectedRunId: number) => {
+      const activeQ = session.activeQuestion;
+      if (!activeQ) return;
+      setBusy(true);
+      setAudioIssue(null);
+      try {
+        const outcome = await depsRef.current.playSessionSpeech(session.sessionId, activeQ.questionText, {
+          onStarted: () => {
+            if (mountedRef.current && runIdRef.current === expectedRunId) {
+              depsRef.current.onQuestionSpeechStarted();
+            }
+          },
+        });
+        if (!mountedRef.current || runIdRef.current !== expectedRunId) return;
+        if (outcome === "tts" || outcome === "browser") {
+          setAudioIssue(null);
+          depsRef.current.onQuestionSpeechEnded();
+        } else if (outcome === "blocked") {
+          setAudioIssue("blocked");
+          depsRef.current.onQuestionAudioUnavailable(
+            "El navegador bloqueó el audio automático. Pulsa «Escuchar pregunta» o «Continuar leyendo».",
+          );
+        } else if (outcome === "failed") {
+          setAudioIssue("failed");
+          depsRef.current.onQuestionAudioUnavailable(
+            "No fue posible reproducir el audio de la pregunta. Puedes reintentar o continuar leyendo.",
+          );
         }
-      },
-    });
-    if (!mountedRef.current || runIdRef.current !== expectedRunId) return;
-    if (outcome !== "cancelled") {
-      depsRef.current.onQuestionSpeechEnded();
-    }
-  }, []);
+      } catch (err) {
+        if (!mountedRef.current || runIdRef.current !== expectedRunId) return;
+        const httpStatus =
+          err instanceof ApiHttpError
+            ? err.status
+            : typeof err === "object" && err !== null && "status" in err
+              ? (err as { status?: unknown }).status
+              : null;
+        if (httpStatus === 404 || httpStatus === 409) {
+          const detail = err instanceof ApiHttpError ? err.detail : "";
+          const msg =
+            httpStatus === 404
+              ? "La sesión de sustentación ya no está disponible. Puedes iniciar una nueva."
+              : detail || "La sesión no se encuentra en un estado válido para narrar la pregunta.";
+          depsRef.current.onSessionFailed(msg);
+          return;
+        }
+        setAudioIssue("failed");
+        depsRef.current.onQuestionAudioUnavailable(
+          "No fue posible reproducir el audio de la pregunta. Puedes reintentar o continuar leyendo.",
+        );
+      } finally {
+        if (runIdRef.current === expectedRunId) setBusy(false);
+      }
+    },
+    [setBusy],
+  );
 
   const startDefense = useCallback(
     async (documentId: string) => {
@@ -92,10 +144,10 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
       const controller = new AbortController();
       abortRef.current = controller;
       const runId = ++runIdRef.current;
+      setAudioIssue(null);
 
       const idempotencyKey = getOrCreateIdempotencyKey(documentId);
 
-      // Reproducir DEFENSE_STARTING en paralelo con la creación de la sesión (sin solapar con Pregunta 1).
       const introPromise = depsRef.current.playScript("DEFENSE_STARTING", {}, {
         hooks: {
           onStarted: () => {
@@ -125,7 +177,6 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
           return;
         }
 
-        // Esperar a que termine DEFENSE_STARTING antes de narrar Pregunta 1 (cero solapamiento).
         await introPromise;
         if (!mountedRef.current || runIdRef.current !== runId) return;
 
@@ -151,32 +202,41 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
 
   const replayActiveQuestion = useCallback(() => {
     const current = sessionRef.current;
-    if (!current?.activeQuestion) return;
+    if (!current?.activeQuestion || voiceBusyRef.current) return;
     const runId = ++runIdRef.current;
     void narrateActiveQuestion(current, runId);
   }, [narrateActiveQuestion]);
 
+  const clearAudioIssue = useCallback(() => {
+    setAudioIssue(null);
+  }, []);
+
   const cancelDefense = useCallback(() => {
     runIdRef.current += 1;
+    setBusy(false);
+    setAudioIssue(null);
     abortRef.current?.abort();
     abortRef.current = null;
     depsRef.current.stopSpeech();
     depsRef.current.onSessionFailed("Inicio cancelado. Puedes reintentar cuando estés listo.");
-  }, []);
+  }, [setBusy]);
 
   const resetDefense = useCallback(() => {
     runIdRef.current += 1;
+    setBusy(false);
+    setAudioIssue(null);
     abortRef.current?.abort();
     abortRef.current = null;
     keysByDocRef.current.clear();
     setDefenseSession(null);
-  }, []);
+  }, [setBusy]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       runIdRef.current += 1;
+      voiceBusyRef.current = false;
       abortRef.current?.abort();
       abortRef.current = null;
     };
@@ -184,8 +244,11 @@ export function useAuraV2DefenseSession(deps: UseAuraV2DefenseSessionDeps) {
 
   return {
     defenseSession,
+    isVoiceBusy,
+    audioIssue,
     startDefense,
     replayActiveQuestion,
+    clearAudioIssue,
     cancelDefense,
     resetDefense,
   };

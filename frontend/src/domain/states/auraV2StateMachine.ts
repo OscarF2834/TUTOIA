@@ -36,6 +36,8 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_RETRY" }
   | { readonly type: "DEFENSE_QUESTION_SPEECH_STARTED" }
   | { readonly type: "DEFENSE_QUESTION_SPEECH_ENDED" }
+  | { readonly type: "DEFENSE_QUESTION_AUDIO_UNAVAILABLE"; readonly reason: string }
+  | { readonly type: "DEFENSE_CONTINUE_READING" }
   | { readonly type: "BACK_TO_WELCOME" };
 
 export interface AuraV2MachineSnapshot {
@@ -226,7 +228,11 @@ function transitionDocumentStage(
     case "DEFENSE_SESSION_READY":
       return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("DEFENSE_ACTIVE", true, false, null, false) : current;
     case "DEFENSE_SESSION_FAILED":
-      return current.stage === "PREPARING_DEFENSE" ? buildSnapshot("DEFENSE_ERROR", true, false, event.reason) : current;
+      return current.stage === "PREPARING_DEFENSE" ||
+        current.stage === "DEFENSE_ACTIVE" ||
+        current.stage === "DEFENSE_READY_TO_LISTEN"
+        ? buildSnapshot("DEFENSE_ERROR", true, false, event.reason)
+        : current;
     case "DEFENSE_RETRY":
       return current.stage === "DEFENSE_ERROR" ? buildSnapshot("PREPARING_DEFENSE", true, false, null) : current;
     case "DEFENSE_QUESTION_SPEECH_STARTED":
@@ -235,6 +241,14 @@ function transitionDocumentStage(
         : current;
     case "DEFENSE_QUESTION_SPEECH_ENDED":
       return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
+        ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
+        : current;
+    case "DEFENSE_QUESTION_AUDIO_UNAVAILABLE":
+      return current.stage === "DEFENSE_ACTIVE" || current.stage === "DEFENSE_READY_TO_LISTEN"
+        ? buildSnapshot("DEFENSE_ACTIVE", true, false, event.reason, false)
+        : current;
+    case "DEFENSE_CONTINUE_READING":
+      return current.stage === "DEFENSE_ACTIVE"
         ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, null, false)
         : current;
     case "REQUEST_MORE_TIME":

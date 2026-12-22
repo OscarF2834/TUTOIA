@@ -70,11 +70,13 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             stage={experience.stage}
             session={experience.defenseSession}
             documentResult={experience.analysisResult}
-            isSpeaking={experience.isSummarySpeaking}
+            isSpeaking={experience.isSummarySpeaking || experience.isDefenseVoiceBusy}
+            audioIssue={experience.defenseAudioIssue}
             lastNotice={experience.lastNotice}
             onCancelPreparing={experience.handleCancelDefense}
             onRetryStart={experience.handleRetryDefense}
             onReplayQuestion={experience.handleReplayDefenseQuestion}
+            onContinueReading={experience.handleContinueReadingDefense}
             onNewDocument={experience.handleClearFile}
             onBackToWelcome={experience.handleBackToWelcome}
           />
@@ -131,8 +133,14 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
         <div className="mt-4">
           <AuraV2ControlDock
             isMuted={experience.isMuted}
-            isSpeaking={isSpeakingNow}
-            isPreparing={isPreparingVoice || isAnalyzing || experience.stage === "PREPARING_DEFENSE"}
+            isSpeaking={isSpeakingNow || experience.isDefenseVoiceBusy}
+            isPreparing={
+              isPreparingVoice ||
+              isAnalyzing ||
+              experience.stage === "PREPARING_DEFENSE" ||
+              experience.stage === "DEFENSE_ERROR" ||
+              experience.isDefenseVoiceBusy
+            }
             voiceStatus={experience.voiceStatus}
             onToggleMute={experience.handleToggleMute}
             onReplay={experience.handleReplay}
