@@ -61,6 +61,7 @@ export interface UseAuraV2LiveControllerOptions {
  */
 export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions = {}) {
   const [status, setStatus] = useState<AuraV2LiveControllerStatus>("idle");
+  const [connectedVoice, setConnectedVoice] = useState<string>("");
   const [isMuted, setIsMuted] = useState(false);
   const [isAuraSpeaking, setIsAuraSpeaking] = useState(false);
   const [isUserSpeaking, setIsUserSpeaking] = useState(false);
@@ -80,6 +81,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
   const engineRef = useRef<AuraV2LiveAudioEngine | null>(null);
   const wsRef = useRef<AuraV2LiveWsClient | null>(null);
   const lastConnectOptsRef = useRef<LiveConnectOptions | null>(null);
+  const pendingStageUpdateRef = useRef<LiveStageUpdateOptions | null>(null);
   const reconnectCountRef = useRef(0);
   const closingIntentionallyRef = useRef(false);
   const idleTimerRef = useRef<number | null>(null);
@@ -212,6 +214,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         if (statusRef.current === "active") {
           cleanupResources(true);
           setStatus("paused");
+          statusRef.current = "paused";
           setErrorMessage(
             "Pausé el micrófono durante la espera para cuidar la conexión. Puedes reanudar cuando quieras.",
           );
@@ -228,6 +231,8 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
       }
       if (!isReconnectAttempt) {
         reconnectCountRef.current = 0;
+        pendingStageUpdateRef.current = null;
+        setConnectedVoice("");
         setTranscripts([]);
         setMetrics(EMPTY_LIVE_METRICS);
       }
@@ -237,6 +242,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
       lastConnectOptsRef.current = opts;
       setErrorMessage(null);
       setIsMuted(false);
+      statusRef.current = "connecting";
       setStatus("connecting");
       turnEndTimestampRef.current = null;
       firstChunkReceivedAtRef.current = null;
@@ -244,11 +250,18 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
       activeTranscriptIdsRef.current = { user: null, aura: null };
 
       const wsClient = new AuraV2LiveWsClient({
-        onReady: (_model, _voice, initialMetrics) => {
+        onReady: (_model, voiceUsed, initialMetrics) => {
           if (!mountedRef.current) return;
+          setConnectedVoice(voiceUsed || "Fola");
           setMetrics(initialMetrics);
+          statusRef.current = "active";
           setStatus("active");
-          armIdleTimer(opts.stage);
+          armIdleTimer(pendingStageUpdateRef.current?.stage ?? opts.stage);
+          const pending = pendingStageUpdateRef.current;
+          pendingStageUpdateRef.current = null;
+          if (pending) {
+            wsClient.sendUpdateStage(pending);
+          }
           optionsRef.current.onReady?.();
         },
         onAudioChunk: (b64, sampleRate, turnId) => {
@@ -314,6 +327,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
             const fallbackMsg =
               "No fue posible actualizar la conversación en vivo; puedes continuar con la voz tradicional.";
             setErrorMessage(fallbackMsg);
+            statusRef.current = "error";
             setStatus("error");
             optionsRef.current.onFallbackToTraditional?.(fallbackMsg);
             return;
@@ -325,6 +339,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
           if (!mountedRef.current) return;
           cleanupResources(true);
           setErrorMessage(message);
+          statusRef.current = "expired";
           setStatus("expired");
           optionsRef.current.onExpired?.(message);
         },
@@ -332,18 +347,29 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
           if (!mountedRef.current) return;
           cleanupResources(true);
           setErrorMessage(message);
+          statusRef.current = "error";
           setStatus("error");
           optionsRef.current.onFallbackToTraditional?.(message);
         },
         onClose: () => {
           if (!mountedRef.current) return;
+          const wasConnecting = statusRef.current === "connecting";
           engineRef.current?.dispose();
           engineRef.current = null;
           clearIdleTimer();
+          pendingStageUpdateRef.current = null;
           setAuraSpeakingSafe(false);
           setUserSpeakingSafe(false);
           if (!closingIntentionallyRef.current) {
-            setStatus((prev) => (prev === "active" || prev === "connecting" ? "paused" : prev));
+            if (wasConnecting) {
+              const reason = "La conexión WebSocket de AURA Live se cerró antes de confirmarse.";
+              statusRef.current = "error";
+              setErrorMessage(reason);
+              setStatus("error");
+              optionsRef.current.onFallbackToTraditional?.(reason);
+            } else {
+              setStatus((prev) => (prev === "active" ? "paused" : prev));
+            }
           }
         },
       });
@@ -386,6 +412,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         onError: (message) => {
           cleanupResources(true);
           setErrorMessage(message);
+          statusRef.current = "error";
           setStatus("error");
           optionsRef.current.onFallbackToTraditional?.(message);
         },
@@ -413,6 +440,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
             : "No fue posible acceder al micrófono para iniciar AURA Live.";
         cleanupResources(true);
         setErrorMessage(message);
+        statusRef.current = "error";
         setStatus("error");
         optionsRef.current.onFallbackToTraditional?.(message);
         return false;
@@ -448,6 +476,13 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         };
       }
       armIdleTimer(opts.stage);
+      if (statusRef.current === "connecting") {
+        pendingStageUpdateRef.current = opts;
+        return true;
+      }
+      if (statusRef.current !== "active") {
+        return false;
+      }
       return wsRef.current?.sendUpdateStage(opts) ?? false;
     },
     [armIdleTimer],
@@ -455,11 +490,13 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
 
   const pause = useCallback(() => {
     cleanupResources(true);
+    statusRef.current = "paused";
     setStatus("paused");
   }, [cleanupResources]);
 
   const disconnect = useCallback(() => {
     cleanupResources(true);
+    statusRef.current = "idle";
     setStatus("idle");
   }, [cleanupResources]);
 
@@ -515,9 +552,12 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
 
   return {
     status,
+    connectedVoice,
     isActive: status === "active",
     isConnecting: status === "connecting",
-    isControllingAudio: status === "connecting" || status === "active",
+    isEngaged: status === "connecting" || status === "active",
+    // La conexión solo controla audio activamente tras recibir confirmación `ready` del WebSocket.
+    isControllingAudio: status === "active",
     isMuted,
     isAuraSpeaking,
     isUserSpeaking,

@@ -23,6 +23,9 @@ import { useAuraV2VoicePlayback } from "@/presentation/hooks/useAuraV2VoicePlayb
 export interface AuraV2NativeLiveModeView {
   readonly available: boolean;
   readonly active: boolean;
+  readonly connecting: boolean;
+  readonly fallbackActive: boolean;
+  readonly voiceName: string;
   readonly status: AuraV2LiveControllerStatus;
   readonly isMuted: boolean;
   readonly isAuraSpeaking: boolean;
@@ -63,6 +66,7 @@ export function useAuraV2Experience() {
   const [snapshot, dispatch] = useReducer(transitionAuraV2State, undefined, createInitialAuraV2Snapshot);
   const [isConfirmVoiceActive, setIsConfirmVoiceActive] = useState(false);
   const [liveBackendStatus, setLiveBackendStatus] = useState<AuraV2LiveBackendStatus | null>(null);
+  const [liveStatusError, setLiveStatusError] = useState(false);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
 
   const docCallbacks = useMemo(
@@ -216,14 +220,17 @@ export function useAuraV2Experience() {
   const liveControllerRef = useRef(liveController);
   liveControllerRef.current = liveController;
 
-  const isLiveControllingAudio = liveController.isControllingAudio;
-  const isLiveControllingRef = useRef(isLiveControllingAudio);
-  isLiveControllingRef.current = isLiveControllingAudio;
+  const isLiveActive = liveController.isActive;
+  const isLiveEngaged = liveController.isEngaged;
+  const isLiveControllingRef = useRef(isLiveActive);
+  isLiveControllingRef.current = isLiveActive;
+  const isLiveEngagedRef = useRef(isLiveEngaged);
+  isLiveEngagedRef.current = isLiveEngaged;
 
   const confirmation = useAuraV2Confirmation({
     onListeningChange: (listening) => {
       if (!mountedRef.current || stageRef.current !== "AWAITING_READY_CONFIRM") return;
-      if (isLiveControllingRef.current) return;
+      if (isLiveEngagedRef.current) return;
       if (listening && confirmVoiceActiveRef.current) return;
       dispatch({ type: listening ? "CONFIRM_LISTENING_STARTED" : "CONFIRM_LISTENING_STOPPED" });
     },
@@ -232,7 +239,7 @@ export function useAuraV2Experience() {
         !mountedRef.current ||
         stageRef.current !== "AWAITING_READY_CONFIRM" ||
         confirmVoiceActiveRef.current ||
-        isLiveControllingRef.current
+        isLiveEngagedRef.current
       ) {
         return;
       }
@@ -246,7 +253,7 @@ export function useAuraV2Experience() {
 
   const startConfirmListeningSafe = useCallback(() => {
     if (
-      isLiveControllingRef.current ||
+      isLiveEngagedRef.current ||
       confirmVoiceActiveRef.current ||
       stageRef.current !== "AWAITING_READY_CONFIRM"
     ) {
@@ -288,7 +295,7 @@ export function useAuraV2Experience() {
         hooks?: { onStarted?: () => void; onFinished?: (outcome: string) => void; onFailed?: () => void };
       } = {},
     ) => {
-      if (isLiveControllingRef.current) {
+      if (isLiveEngagedRef.current) {
         if (scriptId === "DEFENSE_STARTING") {
           options.hooks?.onFinished?.("tts");
           return "tts" as const;
@@ -306,7 +313,7 @@ export function useAuraV2Experience() {
       fallbackText: string,
       hooks?: { onStarted?: () => void; onFinished?: (outcome: string) => void; onFailed?: () => void },
     ) => {
-      if (isLiveControllingRef.current) {
+      if (isLiveEngagedRef.current) {
         activeLiveStageRef.current = "DEFENSE_QUESTION";
         const sent = liveControllerRef.current.updateStage({
           stage: "DEFENSE_QUESTION",
@@ -334,7 +341,7 @@ export function useAuraV2Experience() {
       isSummary = false,
       readyDoc: FdcDocumentResult | null = null,
     ) => {
-      if (isLiveControllingRef.current) {
+      if (isLiveEngagedRef.current) {
         if (scriptId === "REQUEST_FDC_125") {
           activeLiveStageRef.current = "UPLOAD";
           liveControllerRef.current.updateStage({ stage: "UPLOAD", triggerPrompt: true });
@@ -394,6 +401,11 @@ export function useAuraV2Experience() {
       dispatch({ type: "REQUEST_WELCOME_SPEECH" });
       const ok = await startNativeLive("WELCOME", true);
       if (!ok && mountedRef.current) {
+        setLiveNotice(
+          (prev) =>
+            prev ??
+            "No fue posible iniciar AURA Live. Revisa el permiso de micrófono o pulsa «Reintentar AURA Live».",
+        );
         dispatch({ type: "AUTOPLAY_BLOCKED" });
       }
       return;
@@ -449,7 +461,7 @@ export function useAuraV2Experience() {
   const { resetDefenseFlow } = defenseFlow;
 
   playReadyPromptRef.current = async (doc: FdcDocumentResult | null) => {
-    if (isLiveControllingRef.current) {
+    if (isLiveEngagedRef.current) {
       activeLiveStageRef.current = "CONFIRMATION";
       liveControllerRef.current.updateStage({
         stage: "CONFIRMATION",
@@ -491,6 +503,7 @@ export function useAuraV2Experience() {
           const liveStatus = await fetchAuraV2LiveStatus();
           if (!mountedRef.current) return;
           setLiveBackendStatus(liveStatus);
+          setLiveStatusError(false);
           liveBackendStatusRef.current = liveStatus;
           if (liveStatus.enabled && liveStatus.nativeEnabled) {
             // El micrófono requiere gesto explícito del usuario: evitar Edge TTS innecesario.
@@ -498,7 +511,13 @@ export function useAuraV2Experience() {
             return;
           }
         } catch {
-          // Respaldo silencioso al flujo tradicional cuando Live no esté disponible.
+          if (!mountedRef.current) return;
+          if (typeof window !== "undefined" && Boolean(window.location?.host)) {
+            setLiveStatusError(true);
+            setLiveNotice(
+              "No fue posible verificar AURA Live; usando voz tradicional de respaldo.",
+            );
+          }
         }
         if (mountedRef.current) {
           void playWelcome();
@@ -548,9 +567,18 @@ export function useAuraV2Experience() {
     [analysis.analysisResult],
   );
 
+  const liveFallbackActive =
+    liveStatusError ||
+    liveController.status === "error" ||
+    liveController.status === "expired" ||
+    liveController.status === "paused";
+
   const liveMode: AuraV2NativeLiveModeView = {
     available: Boolean(liveBackendStatus?.enabled && liveBackendStatus?.nativeEnabled),
-    active: isLiveControllingAudio,
+    active: isLiveActive,
+    connecting: liveController.isConnecting,
+    fallbackActive: liveFallbackActive,
+    voiceName: liveController.connectedVoice || liveBackendStatus?.voice || "Fola",
     status: liveController.status,
     isMuted: liveController.isMuted,
     isAuraSpeaking: liveController.isAuraSpeaking,
@@ -566,6 +594,7 @@ export function useAuraV2Experience() {
       stopSpeech();
       stopListening("paused");
       setLiveNotice(null);
+      setLiveStatusError(false);
       void startNativeLive(mapStageToLiveStage(stageRef.current), true);
     },
     toggleMute: liveController.toggleMute,
@@ -576,7 +605,7 @@ export function useAuraV2Experience() {
     ...defenseFlow.oralCapture,
     startCapture: async () => {
       // Exclusión mutua estricta de micrófono al grabar respuesta formal para evaluación.
-      if (isLiveControllingRef.current) {
+      if (isLiveEngagedRef.current) {
         liveControllerRef.current.pause();
         resolvePendingLiveQuestion("cancelled");
       }
@@ -586,7 +615,7 @@ export function useAuraV2Experience() {
 
   return {
     ...snapshot,
-    isMuted: isLiveControllingAudio ? liveController.isMuted : voice.isMuted,
+    isMuted: isLiveActive ? liveController.isMuted : voice.isMuted,
     isSpeakingDocumentPrompt: voice.isSpeakingDocumentPrompt,
     isConfirmVoiceActive,
     voiceStatus: voice.voiceStatus,
@@ -600,16 +629,16 @@ export function useAuraV2Experience() {
     metadataStatus: analysis.metadataStatus,
     defenseSession: defenseFlow.defenseSession,
     defenseResults: defenseFlow.defenseResults,
-    isDefenseVoiceBusy: defenseFlow.isDefenseVoiceBusy || (isLiveControllingAudio && liveController.isAuraSpeaking),
+    isDefenseVoiceBusy: defenseFlow.isDefenseVoiceBusy || (isLiveActive && liveController.isAuraSpeaking),
     defenseAudioIssue: defenseFlow.defenseAudioIssue,
     oralCapture: oralCaptureWithMutualExclusion,
     readySpeechParams,
     confirmMicStatus: confirmation.micStatus,
     confirmMicSupported: confirmation.isSupported,
     confirmInterimTranscript: confirmation.interimTranscript,
-    handleToggleMute: isLiveControllingAudio ? liveController.toggleMute : toggleMute,
+    handleToggleMute: isLiveActive ? liveController.toggleMute : toggleMute,
     handleReplay: () => {
-      if (isLiveControllingRef.current) {
+      if (isLiveEngagedRef.current) {
         const liveStage = mapStageToLiveStage(snapshot.stage);
         liveControllerRef.current.updateStage({
           stage: liveStage,
@@ -645,6 +674,11 @@ export function useAuraV2Experience() {
       resetConfirmation();
       resetDefenseFlow();
       dispatch({ type: "CONTINUE" });
+      const cfg = liveBackendStatusRef.current;
+      if (cfg?.enabled && cfg?.nativeEnabled && !isLiveEngagedRef.current && liveControllerRef.current.status === "idle") {
+        void startNativeLive("UPLOAD", true);
+        return;
+      }
       void playContextScript("REQUEST_FDC_125", {}, false);
     },
     handleFileChosen,

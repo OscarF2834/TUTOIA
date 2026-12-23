@@ -172,6 +172,8 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             stage={experience.stage}
             canContinue={experience.canContinue}
             lastNotice={experience.lastNotice}
+            isNativeLiveAvailable={experience.liveMode.available}
+            isLiveConnecting={experience.liveMode.connecting}
             onActivateVoice={experience.handleActivateVoice}
             onContinue={experience.handleContinue}
             onBackToWelcome={experience.handleBackToWelcome}

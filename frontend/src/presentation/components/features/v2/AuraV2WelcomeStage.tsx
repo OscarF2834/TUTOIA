@@ -6,6 +6,8 @@ export interface AuraV2WelcomeStageProps {
   stage: AuraV2Stage;
   canContinue: boolean;
   lastNotice: string | null;
+  isNativeLiveAvailable?: boolean;
+  isLiveConnecting?: boolean;
   onActivateVoice: () => void;
   onContinue: () => void;
   onBackToWelcome: () => void;
@@ -15,6 +17,8 @@ export function AuraV2WelcomeStage({
   stage,
   canContinue,
   lastNotice,
+  isNativeLiveAvailable = false,
+  isLiveConnecting = false,
   onActivateVoice,
   onContinue,
   onBackToWelcome,
@@ -58,7 +62,7 @@ export function AuraV2WelcomeStage({
 
       {stage === "WELCOME_PREPARING_SPEECH" && (
         <p className="mt-2 text-xs tracking-wide text-cyan-300" aria-live="polite">
-          Preparando voz neuronal de AURA...
+          {isLiveConnecting ? "Conectando AURA Live…" : "Preparando voz neuronal de AURA..."}
         </p>
       )}
 
@@ -76,7 +80,11 @@ export function AuraV2WelcomeStage({
             className="inline-flex items-center gap-2 rounded-full border border-cyan-400/60 bg-cyan-500/20 px-6 py-2.5 text-sm font-medium text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.22)] transition hover:bg-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
           >
             <Play className="h-4 w-4" aria-hidden="true" />
-            <span>Activar voz de AURA</span>
+            <span>
+              {isNativeLiveAvailable
+                ? "Iniciar conversación con AURA Live"
+                : "Activar voz de AURA"}
+            </span>
           </button>
         )}
 

@@ -183,14 +183,29 @@ export async function runNativeLiveIntegrationTests(srcRoot) {
     assert.equal(ws1.sent[0].mode, "native");
     assert.equal(ws1.sent[0].stage, "WELCOME");
 
+    // Antes de confirmar `ready`, NO se considera activa ni controlando audio.
+    ctrlHarness.render();
+    assert.equal(ctrlHarness.current.isActive, false);
+    assert.equal(ctrlHarness.current.isControllingAudio, false);
+    assert.equal(ctrlHarness.current.isConnecting, true);
+    assert.equal(ctrlHarness.current.isEngaged, true);
+
+    // updateStage emitido durante el handshake se encola y se envía tras `ready`.
+    assert.equal(ctrlHarness.current.updateStage({ stage: "UPLOAD", triggerPrompt: true }), true);
+    assert.equal(ws1.sent.some((m) => m.type === "update_stage"), false);
+
     ws1.emit({ type: "ready", model_used: "mock:gemini-live-1", voice_used: "Fola", metrics: {} });
     ctrlHarness.render();
     assert.equal(ctrlHarness.current.isActive, true);
-
-    // updateStage en caliente
-    assert.equal(ctrlHarness.current.updateStage({ stage: "UPLOAD", triggerPrompt: true }), true);
+    assert.equal(ctrlHarness.current.isControllingAudio, true);
+    assert.equal(ctrlHarness.current.connectedVoice, "Fola");
     assert.equal(ws1.sent.at(-1).type, "update_stage");
     assert.equal(ws1.sent.at(-1).stage, "UPLOAD");
+
+    // updateStage en caliente
+    assert.equal(ctrlHarness.current.updateStage({ stage: "ANALYZING", triggerPrompt: false }), true);
+    assert.equal(ws1.sent.at(-1).type, "update_stage");
+    assert.equal(ws1.sent.at(-1).stage, "ANALYZING");
 
     // Transcripción parcial + interrupción (barge-in) mientras AURA habla
     ws1.emit({ type: "output_transcript", text: "Hola, bienvenido", is_final: false, mode: "delta" });
@@ -226,6 +241,19 @@ export async function runNativeLiveIntegrationTests(srcRoot) {
     ctrlHarness.render();
     assert.equal(ctrlHarness.current.status, "expired");
     assert.equal(expiredMessages.length, 1);
+
+    // Cierre inesperado antes de `ready` pasa a error con motivo visible y fallback.
+    fallbackReasons = [];
+    ctrlHarness.render();
+    await ctrlHarness.current.connect({ wsPath: "/api/v2/aura/live/ws", mode: "native", stage: "WELCOME" });
+    await flush();
+    const wsEarlyClose = env1.createdSockets.at(-1);
+    wsEarlyClose.close(1006, "abnormal");
+    ctrlHarness.render();
+    assert.equal(ctrlHarness.current.status, "error");
+    assert.ok(ctrlHarness.current.errorMessage?.includes("antes de confirmarse"));
+    assert.equal(fallbackReasons.length, 1);
+
     ctrlHarness.unmount();
     assert.ok(env1.getTracksStopped() >= 1);
     assert.ok(env1.getCtxClosed() >= 1);
@@ -385,13 +413,17 @@ export async function runNativeLiveIntegrationTests(srcRoot) {
     assert.equal(expHarness.current.stage, "WELCOME_AUTOPLAY_BLOCKED");
     assert.equal(edgePlayScriptCalls, 0, "En Live nativo no debe dispararse Edge TTS en bienvenida");
 
-    // Activar voz con gesto del usuario -> Live nativo en WELCOME
+    // Activar voz con gesto del usuario -> Live nativo en WELCOME (connecting antes de `ready`)
     expHarness.current.handleActivateVoice();
     await flush();
+    expHarness.render();
+    assert.equal(expHarness.current.liveMode.active, false);
+    assert.equal(expHarness.current.liveMode.connecting, true);
     const liveWs = env2.createdSockets[0];
     liveWs.emit({ type: "ready", model_used: "mock:gemini-live-1", voice_used: "Fola", metrics: {} });
     expHarness.render();
     assert.equal(expHarness.current.liveMode.active, true);
+    assert.equal(expHarness.current.liveMode.voiceName, "Fola");
     assert.equal(expHarness.current.stage, "WELCOME_SPEAKING");
     assert.equal(edgePlayScriptCalls, 0);
     assert.equal(dictationStartCalls, 0);
@@ -438,16 +470,46 @@ export async function runNativeLiveIntegrationTests(srcRoot) {
     assert.equal(edgePlayScriptCalls, 0, "No debe usar Edge TTS para scripts mientras Live esté activo");
     assert.equal(edgeSessionSpeechCalls, 0, "No debe usar Edge TTS para la primera pregunta en Live");
 
-    // Desconexión/error de Live conserva estado académico y cae limpiamente a respaldo
+    // Desconexión/error de Live conserva estado académico y activa fallback visible con reintento
     liveWs.emit({ type: "error", code: "LIVE_DOWN", message: "Conexión interrumpida." });
     expHarness.render();
     assert.equal(expHarness.current.liveMode.active, false);
+    assert.equal(expHarness.current.liveMode.fallbackActive, true);
     assert.equal(expHarness.current.defenseSession?.sessionId, "sess-live-1");
     assert.ok(expHarness.current.liveMode.notice?.includes("Conexión interrumpida"));
 
+    // Reintentar conexión desde el estado de error
+    expHarness.current.liveMode.reconnectLive();
+    await flush();
+    const retryWs = env2.createdSockets.at(-1);
+    assert.ok(retryWs && retryWs !== liveWs);
+    retryWs.emit({ type: "ready", model_used: "mock:gemini-live-1", voice_used: "Fola", metrics: {} });
+    expHarness.render();
+    assert.equal(expHarness.current.liveMode.active, true);
+    assert.equal(expHarness.current.liveMode.fallbackActive, false);
+
     expHarness.unmount();
+
+    // ── Prueba 3: Pulsar «Continuar» directamente en bienvenida prioriza Live en UPLOAD sin Edge TTS ──
+    const env3 = installFakeMediaAndWs();
+    edgePlayScriptCalls = 0;
+    const directHarness = createHookHarness((mock) => {
+      globalThis.__REACT_MOCK__ = mock;
+      return expMod.useAuraV2Experience();
+    });
+    directHarness.render();
+    await flush(25);
+    directHarness.render();
+    directHarness.current.handleContinue();
+    await flush();
+    directHarness.render();
+    assert.equal(env3.createdSockets.length, 1);
+    assert.equal(env3.createdSockets[0].sent[0].stage, "UPLOAD");
+    assert.equal(edgePlayScriptCalls, 0, "Continuar en bienvenida con Live nativo no debe usar Edge TTS");
+    directHarness.unmount();
+
     globalThis.fetch = origFetch;
-    console.log("[PASS] Fase 5.5D.2A: useAuraV2LiveController + useAuraV2Experience nativo (exclusión mutua, etapas, intenciones y respaldo)");
+    console.log("[PASS] Fase 5.5D.2A: useAuraV2LiveController + useAuraV2Experience nativo (ready estricto, cola de etapa, exclusión mutua, fallback visible y reintento)");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

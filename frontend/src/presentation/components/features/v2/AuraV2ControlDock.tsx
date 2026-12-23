@@ -22,16 +22,17 @@ function formatEngineBadge(status: AuraV2VoicePlaybackStatus): string {
 }
 
 function formatLiveStatusBadge(liveMode: AuraV2NativeLiveModeView): string {
-  if (liveMode.status === "connecting") return "Conectando voz en vivo…";
-  if (liveMode.status === "active") {
-    if (liveMode.isMuted) return "AURA en vivo · Micrófono silenciado";
-    if (liveMode.isAuraSpeaking) return "AURA hablando · Puedes interrumpir";
-    return "AURA en vivo · Escuchando";
+  if (liveMode.connecting) return "Conectando AURA Live…";
+  if (liveMode.active) {
+    const label = `AURA Live · ${liveMode.voiceName}`;
+    if (liveMode.isMuted) return `${label} · Micrófono silenciado`;
+    if (liveMode.isAuraSpeaking) return `${label} · Hablando`;
+    return `${label} · Escuchando`;
   }
-  if (liveMode.status === "expired") return "Voz en vivo en pausa (límite de sesión)";
-  if (liveMode.status === "paused") return "Voz en vivo en pausa";
-  if (liveMode.status === "error") return "Voz tradicional de respaldo";
-  return "Voz en vivo disponible";
+  if (liveMode.fallbackActive || liveMode.status === "error" || liveMode.status === "expired" || liveMode.status === "paused") {
+    return "Voz tradicional de respaldo";
+  }
+  return `AURA Live · ${liveMode.voiceName}`;
 }
 
 export function AuraV2ControlDock({
@@ -85,12 +86,41 @@ export function AuraV2ControlDock({
           <span>Pausar voz</span>
         </button>
 
-        <span className="px-2 text-[11px] text-cyan-200/90">
+        <span className="px-2 text-[11px] font-medium text-cyan-200">
           {formatLiveStatusBadge(liveMode)}
         </span>
       </div>
     );
   }
+
+  if (liveMode?.available && liveMode.connecting) {
+    return (
+      <div
+        role="toolbar"
+        aria-label="Conectando conversación en vivo de AURA"
+        className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-cyan-500/25 bg-slate-900/75 px-3 py-2 backdrop-blur-md"
+      >
+        <Radio className="h-4 w-4 animate-pulse text-cyan-300" aria-hidden="true" />
+        <span className="px-1 text-xs font-medium text-cyan-200">
+          {formatLiveStatusBadge(liveMode)}
+        </span>
+        <button
+          type="button"
+          onClick={liveMode.pauseLive}
+          aria-label="Cancelar conexión en vivo"
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/60 px-3 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+        >
+          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Cancelar</span>
+        </button>
+      </div>
+    );
+  }
+
+  const showRetryLive =
+    liveMode?.status === "error" ||
+    liveMode?.status === "expired" ||
+    liveMode?.status === "paused";
 
   return (
     <div
@@ -127,16 +157,26 @@ export function AuraV2ControlDock({
       {liveMode?.available && (
         <button
           type="button"
-          onClick={liveMode.status === "paused" || liveMode.status === "expired" || liveMode.status === "error" ? liveMode.reconnectLive : liveMode.startLive}
+          onClick={showRetryLive ? liveMode.reconnectLive : liveMode.startLive}
           className="inline-flex h-9 items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-medium text-cyan-100 transition hover:bg-cyan-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
         >
           <Radio className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
-          <span>{liveMode.status === "paused" || liveMode.status === "expired" || liveMode.status === "error" ? "Reanudar voz en vivo" : "Activar voz en vivo"}</span>
+          <span>
+            {liveMode.status === "error"
+              ? "Reintentar AURA Live"
+              : showRetryLive
+                ? "Reanudar AURA Live"
+                : "Iniciar AURA Live"}
+          </span>
         </button>
       )}
 
-      {liveMode?.available ? (
-        <span className="px-2 text-[11px] text-slate-400">
+      {liveMode?.available || liveMode?.fallbackActive ? (
+        <span
+          className={`px-2 text-[11px] font-medium ${
+            liveMode.fallbackActive ? "text-amber-300/90" : "text-slate-400"
+          }`}
+        >
           {formatLiveStatusBadge(liveMode)}
         </span>
       ) : voiceStatus ? (
