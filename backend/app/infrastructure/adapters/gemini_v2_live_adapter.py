@@ -116,17 +116,12 @@ class GeminiV2LiveSession:
         await self._session.send_realtime_input(audio_stream_end=True)
 
     async def interrupt(self) -> None:
+        # En BidiGenerateContent con VAD automático, Gemini Live detecta la
+        # interrupción de forma nativa al recibir voz del usuario en el stream PCM.
+        # No se inyecta texto artificial para evitar contaminar el contexto oral.
         if self._closed:
             return
-        from google.genai import types
-
-        try:
-            await self._session.send_client_content(
-                turns=types.Content(role="user", parts=[types.Part(text="Un momento, por favor.")]),
-                turn_complete=False,
-            )
-        except Exception:
-            pass
+        self._first_audio_seen = False
 
     async def receive_events(self) -> AsyncIterator[LiveServerEvent]:
         while not self._closed:

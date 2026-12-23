@@ -19,6 +19,7 @@ from app.domain.ports.aura_v2_live_port import (
 )
 
 logger = logging.getLogger("tutoia.v2.live.bridge")
+_INTERRUPTION_DEDUP_SECONDS = 1.5
 
 
 class AuraV2LiveBridge:
@@ -37,6 +38,8 @@ class AuraV2LiveBridge:
         )
         self._last_turn_end_mono: float | None = None
         self._awaiting_first_audio = False
+        self._last_interruption_mono: float | None = None
+        self._last_interruption_source: str | None = None
 
     @property
     def metrics(self) -> AuraV2LiveSessionMetrics:
@@ -185,11 +188,12 @@ class AuraV2LiveBridge:
             return False
 
         if msg_type == "interrupt":
-            self._metrics.interruptions_count += 1
+            counted = self._record_interruption("client")
             self._awaiting_first_audio = True
             self._last_turn_end_mono = time.perf_counter()
             logger.info(
-                "AURA Live interrupción cliente | count=%d",
+                "AURA Live interrupción cliente | counted=%s | count=%d",
+                counted,
                 self._metrics.interruptions_count,
             )
             await live_session.interrupt()
@@ -215,6 +219,23 @@ class AuraV2LiveBridge:
             return True
 
         return False
+
+    def _record_interruption(self, source: str) -> bool:
+        """Evita contar doble una misma interrupción cuando cliente y VAD del proveedor coinciden."""
+        now = time.perf_counter()
+        if (
+            self._last_interruption_mono is not None
+            and self._last_interruption_source is not None
+            and self._last_interruption_source != source
+            and (now - self._last_interruption_mono) <= _INTERRUPTION_DEDUP_SECONDS
+        ):
+            self._last_interruption_mono = now
+            self._last_interruption_source = source
+            return False
+        self._last_interruption_mono = now
+        self._last_interruption_source = source
+        self._metrics.interruptions_count += 1
+        return True
 
     def _mark_turn_end(self) -> None:
         self._last_turn_end_mono = time.perf_counter()
@@ -274,11 +295,12 @@ class AuraV2LiveBridge:
                 continue
 
             if evt.type == "interrupted":
-                self._metrics.interruptions_count += 1
+                counted = self._record_interruption("provider")
                 self._awaiting_first_audio = True
                 self._last_turn_end_mono = time.perf_counter()
                 logger.info(
-                    "AURA Live interrupción proveedor | count=%d",
+                    "AURA Live interrupción proveedor | counted=%s | count=%d",
+                    counted,
                     self._metrics.interruptions_count,
                 )
                 await websocket.send_json(

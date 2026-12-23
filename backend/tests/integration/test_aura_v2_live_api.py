@@ -231,3 +231,33 @@ def test_gemini_live_session_filters_leading_zeros_and_emits_events() -> None:
         assert "turn_complete" in types_seen
 
     asyncio.run(_run())
+
+
+def test_gemini_live_interrupt_does_not_inject_artificial_text_and_deduplicates() -> None:
+    from app.application.use_cases.aura_v2_live_bridge import AuraV2LiveBridge
+
+    async def _run():
+        injected: list[object] = []
+
+        class _NoInjectSdk:
+            async def send_client_content(self, **kwargs) -> None:
+                injected.append(kwargs)
+
+            async def close(self) -> None:
+                return None
+
+        session = GeminiV2LiveSession(_NoInjectSdk(), model_used="gemini-live-1")
+        session._first_audio_seen = True
+        await session.interrupt()
+        assert injected == []
+        assert session._first_audio_seen is False
+
+    asyncio.run(_run())
+
+    bridge = AuraV2LiveBridge(
+        gateway=MockV2LiveGatewayAdapter(),
+        config=AuraV2LiveConnectConfig(model="gemini-live-1", voice="Fola"),
+    )
+    assert bridge._record_interruption("client") is True
+    assert bridge._record_interruption("provider") is False
+    assert bridge.metrics.interruptions_count == 1
