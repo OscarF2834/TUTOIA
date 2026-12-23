@@ -11,6 +11,9 @@ from app.presentation.api.v1.routers.validation_router import router as validati
 from app.presentation.api.v2.routers.aura_v2_fdc_router import (
     router as aura_v2_fdc_router,
 )
+from app.presentation.api.v2.routers.aura_v2_live_router import (
+    router as aura_v2_live_router,
+)
 from app.presentation.api.v2.routers.aura_v2_router import router as aura_v2_router
 from app.presentation.api.v2.routers.aura_v2_session_router import (
     router as aura_v2_session_router,
@@ -42,4 +45,5 @@ def register_fdc_module(app: FastAPI, container: Container | None = None) -> Non
     app.include_router(aura_v2_router, prefix="/api/v2")
     app.include_router(aura_v2_fdc_router, prefix="/api/v2")
     app.include_router(aura_v2_session_router, prefix="/api/v2")
+    app.include_router(aura_v2_live_router, prefix="/api/v2")
     register_exception_handlers(app)

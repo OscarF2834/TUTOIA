@@ -8,6 +8,7 @@ import { runExperienceIntegrationTests } from "./run_v2_integration_tests.mjs";
 import { runTranscriptionTests } from "./run_v2_transcription_tests.mjs";
 import { runTurnCycleTests } from "./run_v2_turn_tests.mjs";
 import { runResultsPhaseTests } from "./run_v2_results_tests.mjs";
+import { runLiveLabTests } from "./run_v2_live_tests.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
@@ -868,6 +869,7 @@ try {
   await runTranscriptionTests(srcRoot, tempDir);
   await runTurnCycleTests(srcRoot, tempDir);
   await runResultsPhaseTests(srcRoot, tempDir);
+  await runLiveLabTests(srcRoot, tempDir);
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

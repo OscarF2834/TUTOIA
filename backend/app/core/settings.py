@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     V2_SESSION_PREPARING_TTL_SECONDS: float = Field(default=60.0, ge=0.05, le=600.0)
     V2_TURN_EVALUATION_TTL_SECONDS: float = Field(default=45.0, ge=0.05, le=600.0)
 
+    # AURA Live Experimental (Fase 5.5C) — aislado y deshabilitado por defecto
+    V2_LIVE_ENABLED: bool = False
+    V2_LIVE_USE_MOCK: bool = False
+    V2_LIVE_MODEL: str = "gemini-live-1"
+    V2_LIVE_FALLBACK_MODELS: str = "gemini-4-live"
+    V2_LIVE_VOICE: str = "Fola"
+    V2_LIVE_LANGUAGE: str = "es-CO"
+    V2_LIVE_THINKING_LEVEL: str = "MINIMAL"
+    V2_LIVE_MAX_DURATION_SECONDS: int = Field(default=300, ge=30, le=1800)
+
     @field_validator("DATABASE_URL")
     @classmethod
     def _resolve_relative_sqlite_url(cls, value: str) -> str:
@@ -107,6 +117,11 @@ class Settings(BaseSettings):
     def gemini_transcribe_fallback_models(self) -> list[str]:
         """Modelos de respaldo para transcripción multimodal de audio (STT)."""
         return _parse_model_csv(self.GEMINI_TRANSCRIBE_FALLBACK_MODELS, self.GEMINI_TRANSCRIBE_MODEL)
+
+    @property
+    def v2_live_fallback_models(self) -> list[str]:
+        """Modelos de respaldo para AURA Live experimental."""
+        return _parse_model_csv(self.V2_LIVE_FALLBACK_MODELS, self.V2_LIVE_MODEL)
 
     @property
     def fdc_max_upload_bytes(self) -> int:

@@ -1,0 +1,63 @@
+export type AuraV2LiveLabStatus =
+  | "loading"
+  | "disabled"
+  | "ready"
+  | "connecting"
+  | "active"
+  | "ended"
+  | "error";
+
+export interface AuraV2LiveBackendStatus {
+  readonly enabled: boolean;
+  readonly mockMode: boolean;
+  readonly model: string;
+  readonly fallbackModels: readonly string[];
+  readonly voice: string;
+  readonly language: string;
+  readonly wsPath: string;
+  readonly apiKeyConfigured: boolean;
+}
+
+export interface AuraV2LiveUsage {
+  readonly promptTokens: number;
+  readonly responseTokens: number;
+  readonly totalTokens: number;
+  readonly cachedTokens: number;
+  readonly thoughtsTokens: number;
+}
+
+export interface AuraV2LiveMetrics {
+  readonly modelUsed: string;
+  readonly voiceUsed: string;
+  readonly connectionMs: number | null;
+  readonly firstAudioReceivedMs: number | null;
+  readonly firstAudioPlayedMs: number | null;
+  readonly turnsCompleted: number;
+  readonly interruptionsCount: number;
+  readonly usage: AuraV2LiveUsage;
+}
+
+export interface AuraV2LiveTranscriptEntry {
+  readonly id: string;
+  readonly speaker: "user" | "aura";
+  readonly text: string;
+  readonly isFinal: boolean;
+  readonly timestamp: string;
+}
+
+export const EMPTY_LIVE_METRICS: AuraV2LiveMetrics = {
+  modelUsed: "",
+  voiceUsed: "",
+  connectionMs: null,
+  firstAudioReceivedMs: null,
+  firstAudioPlayedMs: null,
+  turnsCompleted: 0,
+  interruptionsCount: 0,
+  usage: {
+    promptTokens: 0,
+    responseTokens: 0,
+    totalTokens: 0,
+    cachedTokens: 0,
+    thoughtsTokens: 0,
+  },
+};

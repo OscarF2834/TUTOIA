@@ -248,7 +248,7 @@ def test_live_http_server_delivers_sse_events_progressively_before_analysis_fini
             await asyncio.sleep(0.05)
         early_events: list[str] = []
         completed_received = False
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
             async with client.stream(
                 "POST",
                 "http://127.0.0.1:18089/api/v2/aura/fdc/upload-stream",

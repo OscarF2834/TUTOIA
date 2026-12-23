@@ -46,11 +46,16 @@ from app.infrastructure.adapters.heuristic_defense_dialog_adapter import (
 )
 from app.domain.ports.acta_builder_port import ActaBuilderFactoryPort
 from app.domain.ports.ai_fdc_analyzer_port import AiFdcAnalyzerPort
+from app.domain.ports.aura_v2_live_port import AuraV2LiveGatewayPort
 from app.domain.ports.aura_v2_ports import V2RateLimiterPort, V2SessionPlannerPort
 from app.domain.ports.defense_ai_ports import DefenseAiDialogPort, SpeechSttPort, SpeechTtsPort
 from app.domain.ports.rubric_provider_port import RubricProviderPort
 from app.domain.strategies.fdc_analysis_strategy import FdcAnalysisStrategy
 from app.infrastructure.adapters.document_reader_adapter import DocumentReaderAdapter
+from app.infrastructure.adapters.gemini_v2_live_adapter import (
+    GeminiV2LiveGatewayAdapter,
+    MockV2LiveGatewayAdapter,
+)
 from app.infrastructure.adapters.json_rubric_provider_adapter import JsonRubricProviderAdapter
 from app.infrastructure.builders.acta_builder_factory import ActaBuilderFactory
 from app.infrastructure.db import models  # noqa: F401
@@ -89,6 +94,7 @@ class Container:
         v2_rate_limiter: V2RateLimiterPort | None = None,
         v2_session_planner: V2SessionPlannerPort | None = None,
         v2_dialog_adapter: DefenseAiDialogPort | None = None,
+        v2_live_gateway: AuraV2LiveGatewayPort | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine or build_engine(settings.DATABASE_URL)
@@ -124,6 +130,7 @@ class Container:
             self.v2_dialog_adapter = dialog_adapter
         else:
             self.v2_dialog_adapter = build_v2_dialog_adapter(settings)
+        self.v2_live_gateway_override: AuraV2LiveGatewayPort | None = v2_live_gateway
 
     @staticmethod
     def _build_dialog_adapter(
@@ -264,6 +271,14 @@ class Container:
     def aura_v2_facade(self) -> AuraV2Facade:
         """Construye AuraV2Facade aislada para TutoIA V2."""
         return build_aura_v2_facade(tts_port=self.v2_tts_adapter, rate_limiter=self.v2_rate_limiter)
+
+    def build_v2_live_gateway(self) -> AuraV2LiveGatewayPort:
+        """Retorna el gateway Live experimental (mock si V2_LIVE_USE_MOCK=true o Gemini Live)."""
+        if self.v2_live_gateway_override is not None:
+            return self.v2_live_gateway_override
+        if self.settings.V2_LIVE_USE_MOCK:
+            return MockV2LiveGatewayAdapter()
+        return GeminiV2LiveGatewayAdapter(api_key=self.settings.GEMINI_API_KEY)
 
     def aura_v2_session_facade(self, session: Session) -> AuraV2SessionFacade:
         """Construye AuraV2SessionFacade acoplada a la sesión DB."""
