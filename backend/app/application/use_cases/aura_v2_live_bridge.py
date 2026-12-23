@@ -35,6 +35,8 @@ class AuraV2LiveBridge:
         self._metrics = AuraV2LiveSessionMetrics(
             model_used=config.model,
             voice_used=config.voice,
+            academic_session_id=config.academic_session_id,
+            context_prep_ms=config.context_prep_ms,
         )
         self._last_turn_end_mono: float | None = None
         self._awaiting_first_audio = False
@@ -53,9 +55,11 @@ class AuraV2LiveBridge:
             self._metrics.model_used = live_session.model_used
             self._metrics.connection_ms = max(0, int((time.perf_counter() - connect_started) * 1000))
             logger.info(
-                "AURA Live conectada | model=%s | voice=%s | connection_ms=%d",
+                "AURA Live conectada | model=%s | voice=%s | academic_session_id=%s | context_prep_ms=%s | connection_ms=%d",
                 self._metrics.model_used,
                 self._metrics.voice_used,
+                self._metrics.academic_session_id or "none",
+                self._metrics.context_prep_ms,
                 self._metrics.connection_ms,
             )
             await websocket.send_json(
@@ -64,9 +68,14 @@ class AuraV2LiveBridge:
                     "model_used": self._metrics.model_used,
                     "voice_used": self._metrics.voice_used,
                     "language": self._config.language,
+                    "academic_session_id": self._metrics.academic_session_id,
                     "metrics": self._metrics.to_dict(),
                 }
             )
+
+            if self._config.kickoff_prompt:
+                self._mark_turn_end()
+                await live_session.send_text(self._config.kickoff_prompt)
 
             stop_event = asyncio.Event()
             client_task = asyncio.create_task(
@@ -98,11 +107,13 @@ class AuraV2LiveBridge:
                 stop_event.set()
                 await live_session.close()
                 logger.info(
-                    "AURA Live finalizada | model=%s | voice=%s | connection_ms=%s | "
-                    "first_audio_received_ms=%s | first_audio_played_ms=%s | turns=%d | "
-                    "interruptions=%d | total_tokens=%d",
+                    "AURA Live finalizada | model=%s | voice=%s | academic_session_id=%s | "
+                    "context_prep_ms=%s | connection_ms=%s | first_audio_received_ms=%s | "
+                    "first_audio_played_ms=%s | turns=%d | interruptions=%d | total_tokens=%d",
                     self._metrics.model_used,
                     self._metrics.voice_used,
+                    self._metrics.academic_session_id or "none",
+                    self._metrics.context_prep_ms,
                     self._metrics.connection_ms,
                     self._metrics.first_audio_received_ms,
                     self._metrics.first_audio_played_ms,

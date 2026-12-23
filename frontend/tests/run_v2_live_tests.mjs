@@ -215,6 +215,8 @@ export async function runLiveLabTests(srcRoot, tempDir) {
   const mapped = clientMod.mapLiveMetrics({
     model_used: "gemini-live-1",
     voice_used: "Fola",
+    academic_session_id: "11111111-1111-4111-8111-111111111111",
+    context_prep_ms: 14,
     connection_ms: 110,
     first_audio_received_ms: 340,
     first_audio_played_ms: 390,
@@ -223,8 +225,40 @@ export async function runLiveLabTests(srcRoot, tempDir) {
     usage: { prompt_tokens: 100, response_tokens: 50, total_tokens: 150 },
   });
   assert.equal(mapped.modelUsed, "gemini-live-1");
+  assert.equal(mapped.academicSessionId, "11111111-1111-4111-8111-111111111111");
+  assert.equal(mapped.contextPrepMs, 14);
   assert.equal(mapped.firstAudioPlayedMs, 390);
   assert.equal(mapped.usage.totalTokens, 150);
 
-  console.log("[PASS] auraV2LiveAudioEngine + auraV2LiveClient: PCM, barge-in, VAD, métricas y dispose");
+  // 4. Contexto académico de solo lectura para sesión vinculada
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.ok(String(url).includes("/api/v2/aura/live/context/sess-123"));
+    return new Response(
+      JSON.stringify({
+        session_id: "sess-123",
+        document_id: "doc-456",
+        project_title: "Proyecto F-DC-125 UTS",
+        authors_greeting: "Ana Pérez",
+        jury_profile: "ESTANDAR_UTS",
+        state: "LISTENING_STUDENT",
+        active_question_index: 0,
+        total_questions: 3,
+        active_thematic_axis: "PROBLEMA_Y_FUNDAMENTACION",
+        active_question_text: "¿Cuál fue el problema central?",
+        active_source_section: "Planteamiento",
+        is_follow_up: false,
+        history_turns_count: 0,
+        prep_latency_ms: 9,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const ctxPreview = await clientMod.fetchAuraV2LiveAcademicContext("sess-123");
+  assert.equal(ctxPreview.sessionId, "sess-123");
+  assert.equal(ctxPreview.activeThematicAxis, "PROBLEMA_Y_FUNDAMENTACION");
+  assert.equal(ctxPreview.prepLatencyMs, 9);
+  globalThis.fetch = origFetch;
+
+  console.log("[PASS] auraV2LiveAudioEngine + auraV2LiveClient: PCM, barge-in, VAD, métricas, contexto académico y dispose");
 }

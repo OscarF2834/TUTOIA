@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, CheckCircle2, Loader2, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
+import { AlertTriangle, BookOpen, CheckCircle2, FlaskConical, Loader2, RefreshCw, RotateCcw, Upload, Volume2, X } from "lucide-react";
 import type { AuraV2DefenseSession, AuraV2Stage } from "@/domain/models/auraV2";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { AuraV2CapturePanel } from "@/presentation/components/features/v2/AuraV2CapturePanel";
@@ -40,6 +40,8 @@ export interface AuraV2DefenseStageProps {
   onToggleAutoSilence: () => void;
   onNewDocument: () => void;
   onBackToWelcome: () => void;
+  canOpenLiveLab?: boolean;
+  onOpenLiveLab?: (sessionId: string) => void;
 }
 
 export function AuraV2DefenseStage({
@@ -63,6 +65,8 @@ export function AuraV2DefenseStage({
   onToggleAutoSilence,
   onNewDocument,
   onBackToWelcome,
+  canOpenLiveLab = false,
+  onOpenLiveLab,
 }: AuraV2DefenseStageProps) {
   const projectTitle = documentResult?.project.title?.trim() ?? "Tu proyecto F-DC-125";
 
@@ -280,6 +284,17 @@ export function AuraV2DefenseStage({
           Volver a la bienvenida
         </button>
       </div>
+
+      {canOpenLiveLab && onOpenLiveLab && !isEvaluatingTurn && !captureState.turn.isBusy ? (
+        <button
+          type="button"
+          onClick={() => onOpenLiveLab(session.sessionId)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-950/25 px-3.5 py-1.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400/60 hover:bg-amber-900/35"
+        >
+          <FlaskConical className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+          <span>Probar esta sesión en AURA Live (experimental)</span>
+        </button>
+      ) : null}
     </section>
   );
 }

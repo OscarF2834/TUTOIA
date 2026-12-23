@@ -1,8 +1,26 @@
 import type {
+  AuraV2LiveAcademicContextPreview,
   AuraV2LiveBackendStatus,
   AuraV2LiveMetrics,
 } from "@/domain/models/auraV2Live";
 import { httpRequest } from "@/infrastructure/api/httpClient";
+
+interface BackendLiveContextRaw {
+  session_id: string;
+  document_id: string;
+  project_title: string;
+  authors_greeting: string;
+  jury_profile: string;
+  state: string;
+  active_question_index: number;
+  total_questions: number;
+  active_thematic_axis: string;
+  active_question_text: string;
+  active_source_section: string;
+  is_follow_up: boolean;
+  history_turns_count: number;
+  prep_latency_ms: number;
+}
 
 interface BackendLiveStatusRaw {
   enabled: boolean;
@@ -18,6 +36,8 @@ interface BackendLiveStatusRaw {
 interface BackendMetricsRaw {
   model_used?: string;
   voice_used?: string;
+  academic_session_id?: string | null;
+  context_prep_ms?: number | null;
   connection_ms?: number | null;
   first_audio_received_ms?: number | null;
   first_audio_played_ms?: number | null;
@@ -48,6 +68,8 @@ export function mapLiveMetrics(raw?: BackendMetricsRaw | null): AuraV2LiveMetric
   return {
     modelUsed: raw?.model_used ?? "",
     voiceUsed: raw?.voice_used ?? "",
+    academicSessionId: raw?.academic_session_id ?? null,
+    contextPrepMs: raw?.context_prep_ms ?? null,
     connectionMs: raw?.connection_ms ?? null,
     firstAudioReceivedMs: raw?.first_audio_received_ms ?? null,
     firstAudioPlayedMs: raw?.first_audio_played_ms ?? null,
@@ -77,6 +99,30 @@ export async function fetchAuraV2LiveStatus(): Promise<AuraV2LiveBackendStatus> 
   };
 }
 
+export async function fetchAuraV2LiveAcademicContext(
+  sessionId: string,
+): Promise<AuraV2LiveAcademicContextPreview> {
+  const raw = await httpRequest<BackendLiveContextRaw>(
+    `/api/v2/aura/live/context/${encodeURIComponent(sessionId)}`,
+  );
+  return {
+    sessionId: raw.session_id,
+    documentId: raw.document_id,
+    projectTitle: raw.project_title,
+    authorsGreeting: raw.authors_greeting,
+    juryProfile: raw.jury_profile,
+    state: raw.state,
+    activeQuestionIndex: raw.active_question_index,
+    totalQuestions: raw.total_questions,
+    activeThematicAxis: raw.active_thematic_axis,
+    activeQuestionText: raw.active_question_text,
+    activeSourceSection: raw.active_source_section,
+    isFollowUp: raw.is_follow_up,
+    historyTurnsCount: raw.history_turns_count,
+    prepLatencyMs: raw.prep_latency_ms,
+  };
+}
+
 export function buildAuraV2LiveWsUrl(wsPath = "/api/v2/aura/live/ws"): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const normalized = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
@@ -93,7 +139,7 @@ export class AuraV2LiveWsClient {
 
   connect(
     wsPath: string,
-    startPayload: { projectTitle?: string; contextSummary?: string },
+    startPayload: { sessionId?: string | null; projectTitle?: string; contextSummary?: string },
   ): void {
     this.close();
     const url = buildAuraV2LiveWsUrl(wsPath);
@@ -104,6 +150,7 @@ export class AuraV2LiveWsClient {
       socket.send(
         JSON.stringify({
           type: "start",
+          session_id: startPayload.sessionId?.trim() || undefined,
           project_title: startPayload.projectTitle?.trim() || undefined,
           context_summary: startPayload.contextSummary?.trim() || undefined,
         }),

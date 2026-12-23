@@ -344,7 +344,11 @@ class MockV2LiveSession:
             return
         if self._speaking_task and not self._speaking_task.done():
             await self.interrupt()
-        await self._trigger_mock_reply(user_text=clean)
+        is_internal_kickoff = clean.startswith("Inicia saludando brevemente")
+        await self._trigger_mock_reply(
+            user_text=clean,
+            emit_input_transcript=not is_internal_kickoff,
+        )
 
     async def send_activity_start(self) -> None:
         if self._speaking_task and not self._speaking_task.done():
@@ -369,16 +373,22 @@ class MockV2LiveSession:
                 pass
             await self._queue.put(LiveServerEvent(type="interrupted", model_used=self._model_used))
 
-    async def _trigger_mock_reply(self, *, user_text: str) -> None:
+    async def _trigger_mock_reply(
+        self,
+        *,
+        user_text: str,
+        emit_input_transcript: bool = True,
+    ) -> None:
         self._turn_counter += 1
-        await self._queue.put(
-            LiveServerEvent(
-                type="input_transcript",
-                text=user_text,
-                is_final=True,
-                model_used=self._model_used,
+        if emit_input_transcript:
+            await self._queue.put(
+                LiveServerEvent(
+                    type="input_transcript",
+                    text=user_text,
+                    is_final=True,
+                    model_used=self._model_used,
+                )
             )
-        )
         replies = (
             "¡Qué bien! Cuéntame un poco más sobre cómo validaron esa parte en la práctica.",
             "Entiendo perfectamente. ¿Qué criterio técnico pesó más en esa decisión que tomaron?",

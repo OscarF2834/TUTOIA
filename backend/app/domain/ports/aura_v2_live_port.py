@@ -28,6 +28,9 @@ class AuraV2LiveConnectConfig:
     thinking_level: str = "MINIMAL"
     system_instruction: str = ""
     max_duration_seconds: int = 300
+    kickoff_prompt: str | None = None
+    context_prep_ms: int | None = None
+    academic_session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class AuraV2LiveSessionMetrics:
 
     model_used: str = ""
     voice_used: str = ""
+    academic_session_id: str | None = None
+    context_prep_ms: int | None = None
     connection_ms: int | None = None
     first_audio_received_ms: int | None = None
     first_audio_played_ms: int | None = None
@@ -71,6 +76,8 @@ class AuraV2LiveSessionMetrics:
         return {
             "model_used": self.model_used,
             "voice_used": self.voice_used,
+            "academic_session_id": self.academic_session_id,
+            "context_prep_ms": self.context_prep_ms,
             "connection_ms": self.connection_ms,
             "first_audio_received_ms": self.first_audio_received_ms,
             "first_audio_played_ms": self.first_audio_played_ms,

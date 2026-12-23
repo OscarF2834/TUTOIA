@@ -6,6 +6,7 @@ import {
 } from "@/domain/models/auraV2";
 import {
   EMPTY_LIVE_METRICS,
+  type AuraV2LiveAcademicContextPreview,
   type AuraV2LiveBackendStatus,
   type AuraV2LiveLabStatus,
   type AuraV2LiveMetrics,
@@ -13,6 +14,7 @@ import {
 } from "@/domain/models/auraV2Live";
 import {
   AuraV2LiveWsClient,
+  fetchAuraV2LiveAcademicContext,
   fetchAuraV2LiveStatus,
 } from "@/infrastructure/api/auraV2LiveClient";
 import { AuraV2LiveAudioEngine } from "@/infrastructure/audio/auraV2LiveAudioEngine";
@@ -22,8 +24,10 @@ const DEFAULT_FICTIONAL_TITLE =
 const DEFAULT_FICTIONAL_SUMMARY =
   "Prototipo ficticio con nodos ESP32, protocolo MQTT, almacenamiento en InfluxDB y tablero web de alertas tempranas.";
 
-export function useAuraV2LiveLab() {
+export function useAuraV2LiveLab(initialSessionId?: string | null) {
   const [backendStatus, setBackendStatus] = useState<AuraV2LiveBackendStatus | null>(null);
+  const [academicContext, setAcademicContext] =
+    useState<AuraV2LiveAcademicContextPreview | null>(null);
   const [labStatus, setLabStatus] = useState<AuraV2LiveLabStatus>("loading");
   const [visualState, setVisualState] = useState<AuraV2VisualState>("bienvenida");
   const [isMuted, setIsMuted] = useState(false);
@@ -53,10 +57,19 @@ export function useAuraV2LiveLab() {
   const refreshStatus = useCallback(async () => {
     setLabStatus("loading");
     setErrorMessage(null);
+    setAcademicContext(null);
     try {
       const status = await fetchAuraV2LiveStatus();
       setBackendStatus(status);
-      setLabStatus(status.enabled ? "ready" : "disabled");
+      if (!status.enabled) {
+        setLabStatus("disabled");
+        return;
+      }
+      if (initialSessionId?.trim()) {
+        const preview = await fetchAuraV2LiveAcademicContext(initialSessionId.trim());
+        setAcademicContext(preview);
+      }
+      setLabStatus("ready");
     } catch (err) {
       setLabStatus("error");
       setErrorMessage(
@@ -65,7 +78,7 @@ export function useAuraV2LiveLab() {
           : "No se pudo consultar el estado del laboratorio AURA Live.",
       );
     }
-  }, []);
+  }, [initialSessionId]);
 
   useEffect(() => {
     void refreshStatus();
@@ -114,6 +127,10 @@ export function useAuraV2LiveLab() {
   const startSession = useCallback(async () => {
     if (!backendStatus?.enabled) {
       setLabStatus("disabled");
+      return;
+    }
+    if (initialSessionId?.trim() && !academicContext) {
+      setLabStatus("error");
       return;
     }
     cleanupResources();
@@ -213,8 +230,9 @@ export function useAuraV2LiveLab() {
     try {
       await audioEngine.start();
       wsClient.connect(backendStatus.wsPath, {
-        projectTitle,
-        contextSummary,
+        sessionId: academicContext?.sessionId ?? initialSessionId ?? undefined,
+        projectTitle: academicContext ? undefined : projectTitle,
+        contextSummary: academicContext ? undefined : contextSummary,
       });
     } catch (err) {
       cleanupResources();
@@ -226,7 +244,15 @@ export function useAuraV2LiveLab() {
           : "No fue posible acceder al micrófono para iniciar AURA Live.",
       );
     }
-  }, [backendStatus, cleanupResources, contextSummary, projectTitle, upsertTranscript]);
+  }, [
+    academicContext,
+    backendStatus,
+    cleanupResources,
+    contextSummary,
+    initialSessionId,
+    projectTitle,
+    upsertTranscript,
+  ]);
 
   const stopSession = useCallback(() => {
     cleanupResources();
@@ -263,6 +289,7 @@ export function useAuraV2LiveLab() {
 
   return {
     backendStatus,
+    academicContext,
     labStatus,
     visualState,
     isMuted,

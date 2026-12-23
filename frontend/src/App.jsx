@@ -9,12 +9,19 @@ import DefenseRoomPage from "@/presentation/pages/DefenseRoomPage";
 import FdcIngestionPage from "@/presentation/pages/FdcIngestionPage";
 import HistoryAndValidationPage from "@/presentation/pages/HistoryAndValidationPage";
 
-/* Navegación por hash (#/fdc, #/defense, #/history, #/legacy, #/sala?s=<id>, #/v2, #/v2/live-lab). */
+/* Navegación por hash (#/fdc, #/defense, #/history, #/legacy, #/sala?s=<id>, #/v2, #/v2/live-lab?session=<id>). */
 export function vistaActual() {
   const pathname = window.location.pathname || "";
   const hash = window.location.hash || "";
   if (hash.startsWith("#/v2/live-lab") || pathname.startsWith("/v2/live-lab")) {
-    return { vista: "v2-live-lab" };
+    const query = hash.includes("?")
+      ? hash.split("?")[1] || ""
+      : window.location.search.replace(/^\?/, "");
+    const params = new URLSearchParams(query);
+    return {
+      vista: "v2-live-lab",
+      sessionId: params.get("session"),
+    };
   }
   if (hash.startsWith("#/sala")) {
     const query = hash.split("?")[1] || "";
@@ -67,6 +74,8 @@ export default function App() {
   if (ruta.vista === "v2-live-lab") {
     return (
       <AuraV2LiveLabPage
+        key={ruta.sessionId || "standalone-live-lab"}
+        initialSessionId={ruta.sessionId}
         onBackToV1={() => {
           if (window.location.pathname !== "/") {
             window.history.replaceState(null, "", "/");
@@ -83,7 +92,14 @@ export default function App() {
     );
   }
   if (ruta.vista === "v2") {
-    return <AuraV2Page onBackToV1={() => navegar("#/fdc")} />;
+    return (
+      <AuraV2Page
+        onBackToV1={() => navegar("#/fdc")}
+        onOpenLiveLab={(sessionId) =>
+          navegar(`#/v2/live-lab?session=${encodeURIComponent(sessionId)}`)
+        }
+      />
+    );
   }
 
   return (

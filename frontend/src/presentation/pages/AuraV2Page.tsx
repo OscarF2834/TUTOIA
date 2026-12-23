@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { AuraV2AnalysisSummary } from "@/presentation/components/features/v2/AuraV2AnalysisSummary";
 import { AuraV2ControlDock } from "@/presentation/components/features/v2/AuraV2ControlDock";
 import { AuraV2DefenseStage } from "@/presentation/components/features/v2/AuraV2DefenseStage";
@@ -6,14 +7,31 @@ import { AuraV2Shell } from "@/presentation/components/features/v2/AuraV2Shell";
 import { AuraV2Sphere } from "@/presentation/components/features/v2/AuraV2Sphere";
 import { AuraV2UploadStage } from "@/presentation/components/features/v2/AuraV2UploadStage";
 import { AuraV2WelcomeStage } from "@/presentation/components/features/v2/AuraV2WelcomeStage";
+import { fetchAuraV2LiveStatus } from "@/infrastructure/api/auraV2LiveClient";
 import { useAuraV2Experience } from "@/presentation/hooks/useAuraV2Experience";
 
 export interface AuraV2PageProps {
   onBackToV1: () => void;
+  onOpenLiveLab?: (sessionId: string) => void;
 }
 
-export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
+export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProps) {
   const experience = useAuraV2Experience();
+  const [liveLabEnabled, setLiveLabEnabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchAuraV2LiveStatus()
+      .then((status) => {
+        if (active) setLiveLabEnabled(status.enabled);
+      })
+      .catch(() => {
+        if (active) setLiveLabEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const isPreparingVoice = experience.stage === "WELCOME_PREPARING_SPEECH";
   const isAnalyzing = experience.stage === "ANALYZING_DOCUMENT";
   const isSummary = experience.stage === "DOCUMENT_SUMMARY";
@@ -113,6 +131,8 @@ export default function AuraV2Page({ onBackToV1 }: AuraV2PageProps) {
             onToggleAutoSilence={experience.oralCapture.toggleAutoStopOnSilence}
             onNewDocument={experience.handleClearFile}
             onBackToWelcome={experience.handleBackToWelcome}
+            canOpenLiveLab={liveLabEnabled && Boolean(onOpenLiveLab)}
+            onOpenLiveLab={onOpenLiveLab}
           />
         ) : isAwaitingConfirm ? (
           <AuraV2ReadyStage

@@ -17,6 +17,7 @@ from app.application.use_cases.get_defense_session import GetDefenseSessionUseCa
 from app.application.use_cases.get_fdc_analysis import GetFdcAnalysisUseCase
 from app.application.use_cases.ingest_and_analyze_fdc import IngestAndAnalyzeFdcUseCase
 from app.application.use_cases.list_defense_history import ListDefenseHistoryUseCase
+from app.application.use_cases.prepare_v2_live_context import PrepareV2LiveAcademicContextUseCase
 from app.application.use_cases.record_human_evaluation import RecordHumanEvaluationUseCase
 from app.application.use_cases.submit_defense_turn import SubmitDefenseTurnUseCase
 from app.application.use_cases.synthesize_aura_speech import SynthesizeAuraSpeechUseCase
@@ -279,6 +280,15 @@ class Container:
         if self.settings.V2_LIVE_USE_MOCK:
             return MockV2LiveGatewayAdapter()
         return GeminiV2LiveGatewayAdapter(api_key=self.settings.GEMINI_API_KEY)
+
+    def prepare_v2_live_context_uc(self, session: Session) -> PrepareV2LiveAcademicContextUseCase:
+        """Construye el caso de uso de solo lectura para contexto académico V2 en AURA Live."""
+        return PrepareV2LiveAcademicContextUseCase(
+            project_repo=SqlAlchemyProjectRepository(session),
+            document_repo=SqlAlchemyFdcDocumentRepository(session),
+            analysis_repo=SqlAlchemyFdcAnalysisRepository(session),
+            defense_repo=SqlAlchemyDefenseRepository(session),
+        )
 
     def aura_v2_session_facade(self, session: Session) -> AuraV2SessionFacade:
         """Construye AuraV2SessionFacade acoplada a la sesión DB."""

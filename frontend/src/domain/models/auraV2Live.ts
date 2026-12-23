@@ -26,9 +26,28 @@ export interface AuraV2LiveUsage {
   readonly thoughtsTokens: number;
 }
 
+export interface AuraV2LiveAcademicContextPreview {
+  readonly sessionId: string;
+  readonly documentId: string;
+  readonly projectTitle: string;
+  readonly authorsGreeting: string;
+  readonly juryProfile: string;
+  readonly state: string;
+  readonly activeQuestionIndex: number;
+  readonly totalQuestions: number;
+  readonly activeThematicAxis: string;
+  readonly activeQuestionText: string;
+  readonly activeSourceSection: string;
+  readonly isFollowUp: boolean;
+  readonly historyTurnsCount: number;
+  readonly prepLatencyMs: number;
+}
+
 export interface AuraV2LiveMetrics {
   readonly modelUsed: string;
   readonly voiceUsed: string;
+  readonly academicSessionId: string | null;
+  readonly contextPrepMs: number | null;
   readonly connectionMs: number | null;
   readonly firstAudioReceivedMs: number | null;
   readonly firstAudioPlayedMs: number | null;
@@ -48,6 +67,8 @@ export interface AuraV2LiveTranscriptEntry {
 export const EMPTY_LIVE_METRICS: AuraV2LiveMetrics = {
   modelUsed: "",
   voiceUsed: "",
+  academicSessionId: null,
+  contextPrepMs: null,
   connectionMs: null,
   firstAudioReceivedMs: null,
   firstAudioPlayedMs: null,
