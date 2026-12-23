@@ -4,17 +4,43 @@ export type AuraV2LiveLabStatus =
   | "ready"
   | "connecting"
   | "active"
+  | "paused"
+  | "expired"
   | "ended"
   | "error";
 
+export type AuraV2LiveControllerStatus =
+  | "idle"
+  | "connecting"
+  | "active"
+  | "paused"
+  | "expired"
+  | "error";
+
+export type AuraV2LiveNativeStage =
+  | "WELCOME"
+  | "UPLOAD"
+  | "ANALYZING"
+  | "SUMMARY"
+  | "CONFIRMATION"
+  | "DEFENSE_QUESTION";
+
+export type AuraV2LiveUserIntent =
+  | "CONFIRM_READY"
+  | "REQUEST_MORE_TIME"
+  | "REPEAT_INSTRUCTION"
+  | "REQUEST_CLARIFICATION";
+
 export interface AuraV2LiveBackendStatus {
   readonly enabled: boolean;
+  readonly nativeEnabled: boolean;
   readonly mockMode: boolean;
   readonly model: string;
   readonly fallbackModels: readonly string[];
   readonly voice: string;
   readonly language: string;
   readonly wsPath: string;
+  readonly maxDurationSeconds: number;
   readonly apiKeyConfigured: boolean;
 }
 

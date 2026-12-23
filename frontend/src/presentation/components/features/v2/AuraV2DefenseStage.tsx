@@ -40,6 +40,7 @@ export interface AuraV2DefenseStageProps {
   onToggleAutoSilence: () => void;
   onNewDocument: () => void;
   onBackToWelcome: () => void;
+  isLiveActive?: boolean;
   canOpenLiveLab?: boolean;
   onOpenLiveLab?: (sessionId: string) => void;
 }
@@ -65,6 +66,7 @@ export function AuraV2DefenseStage({
   onToggleAutoSilence,
   onNewDocument,
   onBackToWelcome,
+  isLiveActive = false,
   canOpenLiveLab = false,
   onOpenLiveLab,
 }: AuraV2DefenseStageProps) {
@@ -246,7 +248,11 @@ export function AuraV2DefenseStage({
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-1 text-xs text-cyan-200">
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>AURA está formulando la pregunta…</span>
+              <span>
+                {isLiveActive
+                  ? "Conversación en vivo activa · Puedes interrumpir o pedir aclaraciones"
+                  : "AURA está formulando la pregunta…"}
+              </span>
             </span>
           )}
         </div>

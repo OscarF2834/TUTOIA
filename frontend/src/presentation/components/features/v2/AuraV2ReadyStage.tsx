@@ -11,6 +11,7 @@ export interface AuraV2ReadyStageProps {
   micSupported: boolean;
   interimTranscript: string;
   isSpeakingPrompt: boolean;
+  isLiveActive?: boolean;
   lastNotice: string | null;
   onConfirmReady: () => void;
   onNeedMoreTime: () => void;
@@ -39,6 +40,7 @@ export function AuraV2ReadyStage({
   micSupported,
   interimTranscript,
   isSpeakingPrompt,
+  isLiveActive = false,
   lastNotice,
   onConfirmReady,
   onNeedMoreTime,
@@ -105,18 +107,22 @@ export function AuraV2ReadyStage({
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-300/85">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
-              micStatus === "listening"
+              isLiveActive || micStatus === "listening"
                 ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200"
                 : "border-slate-600/40 bg-slate-950/40 text-slate-300"
             }`}
           >
-            {micStatus === "listening" ? (
+            {isLiveActive || micStatus === "listening" ? (
               <Mic className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
               <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>
-              {isSpeakingPrompt ? "Espera a que AURA termine de hablar" : MIC_STATUS_LABEL[micStatus]}
+              {isLiveActive
+                ? "Escucha continua activa · Puedes confirmar o interrumpir en cualquier momento"
+                : isSpeakingPrompt
+                  ? "Espera a que AURA termine de hablar"
+                  : MIC_STATUS_LABEL[micStatus]}
             </span>
           </span>
         </div>
@@ -151,7 +157,7 @@ export function AuraV2ReadyStage({
           Necesito un momento
         </button>
 
-        {micSupported && (
+        {!isLiveActive && micSupported && (
           <button
             type="button"
             disabled={isSpeakingPrompt}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Callable
 import contextlib
 import json
 import logging
@@ -11,12 +12,22 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.domain.exceptions.fdc_exceptions import FdcDomainError
 from app.domain.ports.aura_v2_live_port import (
     AuraV2LiveConnectConfig,
     AuraV2LiveGatewayPort,
     AuraV2LiveSessionMetrics,
     AuraV2LiveSessionPort,
 )
+from app.domain.strategies.aura_v2_live_policy import (
+    V2_LIVE_ALLOWED_STAGES,
+    classify_v2_live_user_intent,
+)
+
+StageContextResolver = Callable[
+    [str, str | None, str | None],
+    tuple[str, str | None, int | None, str | None],
+]
 
 logger = logging.getLogger("tutoia.v2.live.bridge")
 _INTERRUPTION_DEDUP_SECONDS = 1.5
@@ -36,9 +47,12 @@ class AuraV2LiveBridge:
         self,
         gateway: AuraV2LiveGatewayPort,
         config: AuraV2LiveConnectConfig,
+        stage_context_resolver: StageContextResolver | None = None,
     ) -> None:
         self._gateway = gateway
         self._config = config
+        self._stage_context_resolver = stage_context_resolver
+        self._current_stage: str = (config.initial_stage or "").strip().upper()
         self._metrics = AuraV2LiveSessionMetrics(
             model_used=config.model,
             voice_used=config.voice,
@@ -54,6 +68,7 @@ class AuraV2LiveBridge:
         self._aura_turn_has_output = False
         self._last_interruption_mono: float | None = None
         self._last_interruption_source: str | None = None
+        self._last_intent_dedup: tuple[str, str, float] | None = None
         self._last_raw_usage_total: int = 0
         self._last_raw_usage_snapshot: dict[str, int] = {}
 
@@ -82,6 +97,7 @@ class AuraV2LiveBridge:
                     "model_used": self._metrics.model_used,
                     "voice_used": self._metrics.voice_used,
                     "language": self._config.language,
+                    "stage": self._current_stage or None,
                     "academic_session_id": self._metrics.academic_session_id,
                     "metrics": self._metrics.to_dict(),
                 }
@@ -98,7 +114,7 @@ class AuraV2LiveBridge:
             upstream_task = asyncio.create_task(
                 self._pump_upstream_to_client(websocket, live_session, stop_event)
             )
-            timeout_task = asyncio.create_task(self._enforce_max_duration(stop_event))
+            timeout_task = asyncio.create_task(self._enforce_max_duration(websocket, stop_event))
             try:
                 _done, pending = await asyncio.wait(
                     {client_task, upstream_task, timeout_task},
@@ -137,11 +153,21 @@ class AuraV2LiveBridge:
                     self._metrics.usage.get("total_tokens", 0),
                 )
 
-    async def _enforce_max_duration(self, stop_event: asyncio.Event) -> None:
+    async def _enforce_max_duration(self, websocket: WebSocket, stop_event: asyncio.Event) -> None:
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=float(self._config.max_duration_seconds))
         except asyncio.TimeoutError:
             logger.info("AURA Live alcanzó duración máxima experimental (%ds).", self._config.max_duration_seconds)
+            try:
+                await websocket.send_json(
+                    {
+                        "type": "session_expired",
+                        "reason": "MAX_DURATION_REACHED",
+                        "message": "La conexión de voz en vivo alcanzó el límite de tiempo. Tu progreso académico se conserva.",
+                    }
+                )
+            except Exception:
+                pass
 
     def _begin_response_cycle(self, *, count_user_turn: bool = True) -> int:
         if count_user_turn:
@@ -282,7 +308,12 @@ class AuraV2LiveBridge:
             text = str(payload.get("text") or "").strip()
             if text:
                 self._begin_response_cycle(count_user_turn=True)
+                await self._emit_user_intent_if_matched(websocket, text)
                 await live_session.send_text(text)
+            return False
+
+        if msg_type == "update_stage":
+            await self._handle_update_stage(payload, live_session, websocket)
             return False
 
         if msg_type in ("user_turn_end", "audio_stream_end"):
@@ -346,6 +377,127 @@ class AuraV2LiveBridge:
 
         return False
 
+    async def _handle_update_stage(
+        self,
+        payload: dict[str, Any],
+        live_session: AuraV2LiveSessionPort,
+        websocket: WebSocket,
+    ) -> None:
+        stage = str(payload.get("stage") or "").strip().upper()
+        if stage not in V2_LIVE_ALLOWED_STAGES:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "code": "INVALID_LIVE_STAGE",
+                    "message": f"La etapa Live '{stage}' no es válida.",
+                }
+            )
+            return
+        if self._stage_context_resolver is None:
+            await websocket.send_json(
+                {
+                    "type": "context_update_requires_reconnect",
+                    "stage": stage,
+                    "reason": "context_resolver_unavailable",
+                }
+            )
+            return
+        raw_doc_id = payload.get("document_id")
+        raw_sess_id = payload.get("session_id")
+        doc_id = raw_doc_id.strip() if isinstance(raw_doc_id, str) and raw_doc_id.strip() else None
+        sess_id = raw_sess_id.strip() if isinstance(raw_sess_id, str) and raw_sess_id.strip() else None
+        trigger_prompt = bool(payload.get("trigger_prompt", True))
+
+        try:
+            new_instruction, kickoff_prompt, prep_ms, resolved_sid = self._stage_context_resolver(
+                stage,
+                doc_id,
+                sess_id,
+            )
+        except FdcDomainError as exc:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "code": exc.code,
+                    "message": exc.message,
+                }
+            )
+            return
+        except ValueError as exc:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "code": "INVALID_CONTEXT_IDENTIFIER",
+                    "message": str(exc),
+                }
+            )
+            return
+
+        updated = await live_session.update_context(new_instruction)
+        self._current_stage = stage
+        if prep_ms is not None:
+            self._metrics.context_prep_ms = prep_ms
+        if resolved_sid is not None:
+            self._metrics.academic_session_id = resolved_sid
+
+        if not updated:
+            await websocket.send_json(
+                {
+                    "type": "context_update_requires_reconnect",
+                    "stage": stage,
+                    "reason": "provider_context_update_unsupported",
+                }
+            )
+            return
+
+        logger.info(
+            "AURA Live etapa actualizada | stage=%s | academic_session_id=%s | context_prep_ms=%s",
+            stage,
+            self._metrics.academic_session_id or "none",
+            self._metrics.context_prep_ms,
+        )
+        await websocket.send_json(
+            {
+                "type": "stage_updated",
+                "stage": stage,
+                "academic_session_id": self._metrics.academic_session_id,
+                "metrics": self._metrics.to_dict(),
+            }
+        )
+        if trigger_prompt and kickoff_prompt:
+            self._begin_response_cycle(count_user_turn=False)
+            await live_session.send_text(kickoff_prompt)
+
+    async def _emit_user_intent_if_matched(self, websocket: WebSocket, transcript: str) -> None:
+        if not self._current_stage:
+            return
+        intent = classify_v2_live_user_intent(transcript, self._current_stage)
+        if intent is None:
+            return
+        now = time.perf_counter()
+        dedup_key = " ".join(transcript.lower().split())
+        if (
+            self._last_intent_dedup is not None
+            and self._last_intent_dedup[0] == self._current_stage
+            and self._last_intent_dedup[1] == dedup_key
+            and (now - self._last_intent_dedup[2]) <= 2.0
+        ):
+            return
+        self._last_intent_dedup = (self._current_stage, dedup_key, now)
+        logger.info(
+            "AURA Live intención detectada | stage=%s | intent=%s",
+            self._current_stage,
+            intent,
+        )
+        await websocket.send_json(
+            {
+                "type": "user_intent",
+                "intent": intent,
+                "stage": self._current_stage,
+                "transcript": transcript,
+            }
+        )
+
     async def _pump_upstream_to_client(
         self,
         websocket: WebSocket,
@@ -395,6 +547,8 @@ class AuraV2LiveBridge:
                         "mode": evt.transcript_mode or ("final" if evt.is_final else "delta"),
                     }
                 )
+                if evt.is_final:
+                    await self._emit_user_intent_if_matched(websocket, evt.text)
                 continue
 
             if evt.type == "output_transcript" and evt.text:

@@ -134,6 +134,24 @@ class GeminiV2LiveSession:
             return
         self._first_audio_seen = False
 
+    async def update_context(self, system_instruction: str) -> bool:
+        """Actualiza system_instruction en caliente sobre BidiGenerateContent."""
+        if self._closed or not system_instruction.strip():
+            return False
+        send_ctx = getattr(self._session, "send_context_update", None)
+        if not callable(send_ctx):
+            return False
+        try:
+            await send_ctx(system_instruction=system_instruction)
+            return True
+        except Exception as exc:
+            logger.warning(
+                "No fue posible actualizar contexto Live en caliente | model=%s | error=%s",
+                self._model_used,
+                type(exc).__name__,
+            )
+            return False
+
     async def receive_events(self) -> AsyncIterator[LiveServerEvent]:
         while not self._closed:
             had_message = False
@@ -325,6 +343,15 @@ class GeminiV2LiveGatewayAdapter:
         ) from last_exc
 
 
+_INTERNAL_KICKOFF_PREFIXES = (
+    "Inicia saludando brevemente",
+    "Presenta la etapa ",
+    "Acompaña brevemente",
+    "Resume brevemente",
+    "Pregunta con calidez",
+)
+
+
 class MockV2LiveSession:
     """Sesión mock bidireccional offline con streaming progresivo y soporte de barge-in."""
 
@@ -335,6 +362,8 @@ class MockV2LiveSession:
         self._speaking_task: asyncio.Task[None] | None = None
         self._voice_frames_seen = 0
         self._turn_counter = 0
+        self.context_updates: list[str] = []
+        self.last_system_instruction: str = ""
 
     @property
     def model_used(self) -> str:
@@ -369,11 +398,18 @@ class MockV2LiveSession:
             return
         if self._speaking_task and not self._speaking_task.done():
             await self.interrupt()
-        is_internal_kickoff = clean.startswith("Inicia saludando brevemente")
+        is_internal_kickoff = clean.startswith(_INTERNAL_KICKOFF_PREFIXES)
         await self._trigger_mock_reply(
             user_text=clean,
             emit_input_transcript=not is_internal_kickoff,
         )
+
+    async def update_context(self, system_instruction: str) -> bool:
+        if self._closed or not system_instruction.strip():
+            return False
+        self.last_system_instruction = system_instruction
+        self.context_updates.append(system_instruction)
+        return True
 
     async def send_activity_start(self) -> None:
         if self._speaking_task and not self._speaking_task.done():

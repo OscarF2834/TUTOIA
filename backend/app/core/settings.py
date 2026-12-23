@@ -78,8 +78,9 @@ class Settings(BaseSettings):
     V2_SESSION_PREPARING_TTL_SECONDS: float = Field(default=60.0, ge=0.05, le=600.0)
     V2_TURN_EVALUATION_TTL_SECONDS: float = Field(default=45.0, ge=0.05, le=600.0)
 
-    # AURA Live Experimental (Fase 5.5C) — aislado y deshabilitado por defecto
+    # AURA Live Experimental (Fase 5.5C / 5.5D.2A) — aislado y deshabilitado por defecto
     V2_LIVE_ENABLED: bool = False
+    V2_LIVE_NATIVE_ENABLED: bool = False
     V2_LIVE_USE_MOCK: bool = False
     V2_LIVE_MODEL: str = "gemini-live-1"
     V2_LIVE_FALLBACK_MODELS: str = "gemini-4-live"

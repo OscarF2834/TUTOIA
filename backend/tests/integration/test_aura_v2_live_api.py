@@ -52,7 +52,9 @@ def _build_live_test_app(
     tmp_path: Path,
     *,
     live_enabled: bool = False,
+    native_enabled: bool = False,
     use_mock: bool = False,
+    max_duration_seconds: int = 180,
     secret_key: str = "super-secret-live-key",
     gateway=None,
 ) -> tuple[FastAPI, TestClient, Container]:
@@ -63,11 +65,13 @@ def _build_live_test_app(
         GEMINI_API_KEY=secret_key,
         FDC_STORAGE_DIR=tmp_path,
         V2_LIVE_ENABLED=live_enabled,
+        V2_LIVE_NATIVE_ENABLED=native_enabled,
         V2_LIVE_USE_MOCK=use_mock,
         V2_LIVE_MODEL="gemini-live-1",
         V2_LIVE_FALLBACK_MODELS="gemini-4-live",
         V2_LIVE_VOICE="Aoede",
         V2_LIVE_LANGUAGE="es-CO",
+        V2_LIVE_MAX_DURATION_SECONDS=max_duration_seconds,
     )
     container = Container(
         settings=settings,
@@ -631,3 +635,204 @@ def test_separate_provider_events_aura_turns_and_latency_stats() -> None:
         assert out_deltas == ["Hola", " ¿cómo vas?"]
 
     asyncio.run(_run())
+
+
+def test_native_live_flag_disabled_by_default_and_blocks_native_mode(tmp_path: Path, monkeypatch) -> None:
+    assert Settings.model_fields["V2_LIVE_NATIVE_ENABLED"].default is False
+    monkeypatch.delenv("V2_LIVE_NATIVE_ENABLED", raising=False)
+    assert Settings(_env_file=None).V2_LIVE_NATIVE_ENABLED is False
+
+    _, client, _ = _build_live_test_app(
+        tmp_path,
+        live_enabled=True,
+        native_enabled=False,
+        use_mock=True,
+        gateway=MockV2LiveGatewayAdapter(),
+    )
+    status_body = client.get("/api/v2/aura/live/status").json()
+    assert status_body["enabled"] is True
+    assert status_body["native_enabled"] is False
+
+    with client.websocket_connect("/api/v2/aura/live/ws") as ws:
+        ws.send_json({"type": "start", "mode": "native", "stage": "WELCOME"})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert err["code"] == "V2_LIVE_NATIVE_DISABLED"
+
+
+def test_native_live_dynamic_stages_intents_and_academic_isolation(tmp_path: Path) -> None:
+    from app.domain.strategies.aura_v2_live_policy import classify_v2_live_user_intent
+
+    # Clasificación determinista de intenciones
+    assert classify_v2_live_user_intent("Sí, estoy listo para iniciar", "CONFIRMATION") == "CONFIRM_READY"
+    assert classify_v2_live_user_intent("Necesito un momento por favor", "CONFIRMATION") == "REQUEST_MORE_TIME"
+    assert classify_v2_live_user_intent("¿Puedes repetir la pregunta?", "DEFENSE_QUESTION") == "REPEAT_INSTRUCTION"
+    assert classify_v2_live_user_intent("¿A qué te refieres con eso?", "DEFENSE_QUESTION") == "REQUEST_CLARIFICATION"
+    assert classify_v2_live_user_intent("Tal vez sí", "CONFIRMATION") is None
+    assert classify_v2_live_user_intent("No estoy listo todavía", "CONFIRMATION") == "REQUEST_MORE_TIME"
+
+    captured_sessions: list[MockV2LiveSession] = []
+    initial_instructions: list[str] = []
+
+    class _CapturingNativeGateway:
+        @asynccontextmanager
+        async def connect(self, config: AuraV2LiveConnectConfig):
+            initial_instructions.append(config.system_instruction)
+            sess = MockV2LiveSession(model_used=f"mock:{config.model}")
+            captured_sessions.append(sess)
+            try:
+                yield sess
+            finally:
+                await sess.close()
+
+    _, client, container = _build_live_test_app(
+        tmp_path,
+        live_enabled=True,
+        native_enabled=True,
+        use_mock=True,
+        gateway=_CapturingNativeGateway(),
+    )
+    assert client.get("/api/v2/aura/live/status").json()["native_enabled"] is True
+
+    sid, project_title = _seed_academic_session(
+        container,
+        experience_version="v2",
+        state=DefenseStateStatus.LISTENING_STUDENT,
+        current_question_index=0,
+        with_history=False,
+    )
+    db = container.session_factory()
+    try:
+        saved_session = SqlAlchemyDefenseRepository(db).get_session(UUID(sid))
+        assert saved_session is not None
+        doc_id = str(saved_session.fdc_document_id)
+    finally:
+        db.close()
+
+    def _recv_until(ws, target_type: str, limit: int = 20) -> dict:
+        for _ in range(limit):
+            msg = ws.receive_json()
+            if msg["type"] == target_type:
+                return msg
+        raise AssertionError(f"No se recibió evento '{target_type}' en {limit} mensajes")
+
+    with client.websocket_connect("/api/v2/aura/live/ws") as ws:
+        ws.send_json({"type": "start", "mode": "native", "stage": "WELCOME", "trigger_prompt": False})
+        ready = ws.receive_json()
+        assert ready["type"] == "ready"
+        assert ready["stage"] == "WELCOME"
+        assert "NO inventes datos" in initial_instructions[0]
+        assert project_title not in initial_instructions[0]
+
+        # Avanzar a UPLOAD y ANALYZING (sin datos ficticios)
+        ws.send_json({"type": "update_stage", "stage": "UPLOAD", "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "UPLOAD"
+        ws.send_json({"type": "update_stage", "stage": "ANALYZING", "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "ANALYZING"
+
+        # Rechazar document_id inválido/inexistente sin cerrar sesión
+        ws.send_json({"type": "update_stage", "stage": "SUMMARY", "document_id": "bad-id"})
+        assert _recv_until(ws, "error")["code"] == "INVALID_CONTEXT_IDENTIFIER"
+        ws.send_json({"type": "update_stage", "stage": "SUMMARY", "document_id": str(uuid4())})
+        assert _recv_until(ws, "error")["code"] == "FDC_DOCUMENT_NOT_FOUND"
+
+        # SUMMARY con document_id real validado (datos pasivos F-DC-125)
+        ws.send_json({"type": "update_stage", "stage": "SUMMARY", "document_id": doc_id, "trigger_prompt": False})
+        upd_summary = _recv_until(ws, "stage_updated")
+        assert upd_summary["stage"] == "SUMMARY"
+        assert upd_summary["metrics"]["context_prep_ms"] is not None
+
+        # CONFIRMATION + intenciones orales
+        ws.send_json({"type": "update_stage", "stage": "CONFIRMATION", "document_id": doc_id, "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "CONFIRMATION"
+        ws.send_json({"type": "text_turn", "text": "Necesito un momento por favor"})
+        assert _recv_until(ws, "user_intent")["intent"] == "REQUEST_MORE_TIME"
+        ws.send_json({"type": "text_turn", "text": "Sí, estoy listo para comenzar"})
+        assert _recv_until(ws, "user_intent")["intent"] == "CONFIRM_READY"
+
+        # DEFENSE_QUESTION reutilizando PrepareV2LiveAcademicContextUseCase
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_QUESTION", "session_id": sid, "trigger_prompt": False})
+        upd_def = _recv_until(ws, "stage_updated")
+        assert upd_def["stage"] == "DEFENSE_QUESTION"
+        assert upd_def["academic_session_id"] == sid
+
+        ws.send_json({"type": "stop"})
+
+    assert len(captured_sessions) == 1
+    updates = captured_sessions[0].context_updates
+    assert len(updates) == 5
+    assert "<DATOS_DOCUMENTO_FDC125>" in updates[2]  # SUMMARY
+    assert "FOCO_SECRETO" not in updates[4]  # DEFENSE_QUESTION
+    assert "PREGUNTA_FUTURA_Q1_NO_EXPONER" not in updates[4]
+
+    # Verificar que ninguna transición Live alteró el estado en BD
+    db = container.session_factory()
+    try:
+        repo = SqlAlchemyDefenseRepository(db)
+        after = repo.get_session(UUID(sid))
+        assert after is not None
+        assert after.state == DefenseStateStatus.LISTENING_STUDENT
+        assert after.current_question_index == 0
+        assert repo.list_turns(after.id) == []
+    finally:
+        db.close()
+
+
+def test_native_live_context_update_fallback_and_session_expiration(tmp_path: Path) -> None:
+    class _NoHotUpdateSession(MockV2LiveSession):
+        async def update_context(self, system_instruction: str) -> bool:
+            return False
+
+    class _NoHotUpdateGateway:
+        @asynccontextmanager
+        async def connect(self, config: AuraV2LiveConnectConfig):
+            sess = _NoHotUpdateSession(model_used=f"mock:{config.model}")
+            try:
+                yield sess
+            finally:
+                await sess.close()
+
+    _, client, _ = _build_live_test_app(
+        tmp_path,
+        live_enabled=True,
+        native_enabled=True,
+        use_mock=True,
+        gateway=_NoHotUpdateGateway(),
+    )
+    with client.websocket_connect("/api/v2/aura/live/ws") as ws:
+        ws.send_json({"type": "start", "mode": "native", "stage": "WELCOME", "trigger_prompt": False})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "update_stage", "stage": "UPLOAD", "trigger_prompt": False})
+        evt = ws.receive_json()
+        assert evt["type"] == "context_update_requires_reconnect"
+        assert evt["stage"] == "UPLOAD"
+        ws.send_json({"type": "stop"})
+
+    # Verificar emisión de session_expired en el puente al alcanzar duración máxima.
+    from app.application.use_cases.aura_v2_live_bridge import AuraV2LiveBridge
+
+    async def _run_expire():
+        sent: list[dict] = []
+
+        class _FakeWs:
+            async def send_json(self, data: dict) -> None:
+                sent.append(data)
+
+            async def receive(self) -> dict:
+                await asyncio.sleep(5)
+                return {"type": "websocket.disconnect"}
+
+        bridge = AuraV2LiveBridge(
+            gateway=MockV2LiveGatewayAdapter(),
+            config=AuraV2LiveConnectConfig(
+                model="gemini-live-1",
+                voice="Fola",
+                max_duration_seconds=0.05,  # type: ignore[arg-type]
+                initial_stage="WELCOME",
+            ),
+        )
+        await bridge.run(_FakeWs())  # type: ignore[arg-type]
+        return sent
+
+    emitted = asyncio.run(_run_expire())
+    assert any(m.get("type") == "session_expired" and m.get("reason") == "MAX_DURATION_REACHED" for m in emitted)

@@ -16,8 +16,11 @@ from app.domain.exceptions.defense_exceptions import InvalidDefenseStateTransiti
 from app.domain.exceptions.fdc_exceptions import FdcDomainError
 from app.domain.ports.aura_v2_live_port import AuraV2LiveConnectConfig
 from app.domain.strategies.aura_v2_live_policy import (
+    V2_LIVE_ALLOWED_STAGES,
     build_aura_live_academic_system_instruction,
     build_aura_live_kickoff_prompt,
+    build_aura_live_stage_kickoff,
+    build_aura_live_stage_system_instruction,
     build_aura_live_system_instruction,
 )
 from app.presentation.api.dependencies import get_container, get_db_session
@@ -27,15 +30,17 @@ logger = logging.getLogger("tutoia.v2.live.router")
 
 
 class V2LiveStatusResponseSchema(BaseModel):
-    """Estado público de disponibilidad del laboratorio experimental AURA Live."""
+    """Estado público de disponibilidad del laboratorio y modo nativo AURA Live."""
 
     enabled: bool
+    native_enabled: bool
     mock_mode: bool
     model: str
     fallback_models: list[str]
     voice: str
     language: str
     ws_path: str
+    max_duration_seconds: int
     api_key_configured: bool
 
 
@@ -58,6 +63,54 @@ class V2LiveAcademicContextPreviewSchema(BaseModel):
     prep_latency_ms: int
 
 
+def _resolve_stage_context(
+    container: Container,
+    stage: str,
+    raw_document_id: str | None,
+    raw_session_id: str | None,
+) -> tuple[str, str | None, int | None, str | None]:
+    """Resuelve contexto de solo lectura para una etapa V2 sin re-analizar ni mutar BD."""
+    normalized = stage.strip().upper()
+    language = container.settings.V2_LIVE_LANGUAGE
+
+    if normalized == "DEFENSE_QUESTION" or raw_session_id is not None:
+        if not raw_session_id:
+            raise ValueError("La etapa DEFENSE_QUESTION requiere un session_id académico válido.")
+        parsed_session_id = UUID(raw_session_id)
+        with container.session_factory() as db:
+            academic_ctx = container.prepare_v2_live_context_uc(db).execute(parsed_session_id)
+        return (
+            build_aura_live_academic_system_instruction(academic_ctx, language=language),
+            build_aura_live_kickoff_prompt(academic_ctx),
+            academic_ctx.prep_latency_ms,
+            str(academic_ctx.session_id),
+        )
+
+    if normalized in ("SUMMARY", "CONFIRMATION"):
+        if not raw_document_id:
+            raise ValueError(f"La etapa {normalized} requiere un document_id F-DC-125 válido.")
+        parsed_doc_id = UUID(raw_document_id)
+        with container.session_factory() as db:
+            doc_ctx = container.prepare_v2_live_document_context_uc(db).execute(parsed_doc_id)
+        return (
+            build_aura_live_stage_system_instruction(
+                normalized,
+                document_ctx=doc_ctx,
+                language=language,
+            ),
+            build_aura_live_stage_kickoff(normalized, document_ctx=doc_ctx),
+            doc_ctx.prep_latency_ms,
+            None,
+        )
+
+    return (
+        build_aura_live_stage_system_instruction(normalized, language=language),
+        build_aura_live_stage_kickoff(normalized),
+        None,
+        None,
+    )
+
+
 @router.get(
     "/status",
     response_model=V2LiveStatusResponseSchema,
@@ -66,16 +119,18 @@ class V2LiveAcademicContextPreviewSchema(BaseModel):
 def get_v2_live_status(
     container: Container = Depends(get_container),
 ) -> V2LiveStatusResponseSchema:
-    """Retorna el estado del feature flag sin exponer credenciales."""
+    """Retorna el estado de las banderas sin exponer credenciales."""
     s = container.settings
     return V2LiveStatusResponseSchema(
         enabled=bool(s.V2_LIVE_ENABLED),
+        native_enabled=bool(s.V2_LIVE_ENABLED and s.V2_LIVE_NATIVE_ENABLED),
         mock_mode=bool(s.V2_LIVE_USE_MOCK),
         model=s.V2_LIVE_MODEL,
         fallback_models=s.v2_live_fallback_models,
         voice=s.V2_LIVE_VOICE,
         language=s.V2_LIVE_LANGUAGE,
         ws_path="/api/v2/aura/live/ws",
+        max_duration_seconds=s.V2_LIVE_MAX_DURATION_SECONDS,
         api_key_configured=bool(s.GEMINI_API_KEY.strip()),
     )
 
@@ -117,7 +172,7 @@ def get_v2_live_academic_context_preview(
 
 @router.websocket("/ws")
 async def aura_v2_live_websocket(websocket: WebSocket) -> None:
-    """WebSocket bidireccional aislado para conversación en tiempo real con AURA Live."""
+    """WebSocket bidireccional para conversación en tiempo real (/v2/live-lab y /#/v2 nativo)."""
     container: Container = websocket.app.state.container
     settings = container.settings
     await websocket.accept()
@@ -136,15 +191,31 @@ async def aura_v2_live_websocket(websocket: WebSocket) -> None:
     project_title: str | None = None
     context_summary: str | None = None
     raw_session_id: str | None = None
+    raw_document_id: str | None = None
+    raw_stage: str | None = None
+    mode = "lab"
+    trigger_prompt = True
+
     try:
         raw_init = await websocket.receive_text()
         init_payload: dict[str, Any] = json.loads(raw_init) if raw_init else {}
         if init_payload.get("type") == "start":
             project_title = init_payload.get("project_title")
             context_summary = init_payload.get("context_summary")
+            raw_mode = init_payload.get("mode")
+            if isinstance(raw_mode, str) and raw_mode.strip().lower() == "native":
+                mode = "native"
             sid = init_payload.get("session_id")
             if isinstance(sid, str) and sid.strip():
                 raw_session_id = sid.strip()
+            did = init_payload.get("document_id")
+            if isinstance(did, str) and did.strip():
+                raw_document_id = did.strip()
+            stg = init_payload.get("stage")
+            if isinstance(stg, str) and stg.strip():
+                raw_stage = stg.strip().upper()
+            if "trigger_prompt" in init_payload:
+                trigger_prompt = bool(init_payload.get("trigger_prompt"))
         elif init_payload.get("type") == "stop":
             await websocket.close(code=1000)
             return
@@ -153,13 +224,55 @@ async def aura_v2_live_websocket(websocket: WebSocket) -> None:
     except Exception:
         pass
 
+    if mode == "native" and not settings.V2_LIVE_NATIVE_ENABLED:
+        await websocket.send_json(
+            {
+                "type": "error",
+                "code": "V2_LIVE_NATIVE_DISABLED",
+                "message": "AURA Live nativo en V2 está deshabilitado (V2_LIVE_NATIVE_ENABLED=false).",
+            }
+        )
+        await websocket.close(code=4003, reason="V2_LIVE_NATIVE_DISABLED")
+        return
+
     kickoff_prompt: str | None = None
     context_prep_ms: int | None = None
     academic_session_id: str | None = None
+    initial_stage: str | None = None
 
-    if raw_session_id is not None:
+    if raw_stage is not None:
+        if raw_stage not in V2_LIVE_ALLOWED_STAGES:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "code": "INVALID_LIVE_STAGE",
+                    "message": f"La etapa Live '{raw_stage}' no es válida.",
+                }
+            )
+            await websocket.close(code=4004, reason="INVALID_LIVE_STAGE")
+            return
         try:
-            parsed_session_id = UUID(raw_session_id)
+            (
+                system_instruction,
+                resolved_kickoff,
+                context_prep_ms,
+                academic_session_id,
+            ) = _resolve_stage_context(container, raw_stage, raw_document_id, raw_session_id)
+            kickoff_prompt = resolved_kickoff if trigger_prompt else None
+            initial_stage = raw_stage
+        except ValueError as exc:
+            err_code = "INVALID_SESSION_ID" if raw_session_id else "INVALID_DOCUMENT_ID"
+            await websocket.send_json({"type": "error", "code": err_code, "message": str(exc)})
+            await websocket.close(code=4004, reason=err_code)
+            return
+        except FdcDomainError as exc:
+            close_code = 4009 if isinstance(exc, InvalidDefenseStateTransitionError) else 4004
+            await websocket.send_json({"type": "error", "code": exc.code, "message": exc.message})
+            await websocket.close(code=close_code, reason=exc.code)
+            return
+    elif raw_session_id is not None:
+        try:
+            UUID(raw_session_id)
         except ValueError:
             await websocket.send_json(
                 {
@@ -170,29 +283,19 @@ async def aura_v2_live_websocket(websocket: WebSocket) -> None:
             )
             await websocket.close(code=4004, reason="INVALID_SESSION_ID")
             return
-
         try:
-            with container.session_factory() as db:
-                academic_ctx = container.prepare_v2_live_context_uc(db).execute(parsed_session_id)
+            (
+                system_instruction,
+                kickoff_prompt,
+                context_prep_ms,
+                academic_session_id,
+            ) = _resolve_stage_context(container, "DEFENSE_QUESTION", None, raw_session_id)
+            initial_stage = "DEFENSE_QUESTION"
         except FdcDomainError as exc:
             close_code = 4009 if isinstance(exc, InvalidDefenseStateTransitionError) else 4004
-            await websocket.send_json(
-                {
-                    "type": "error",
-                    "code": exc.code,
-                    "message": exc.message,
-                }
-            )
+            await websocket.send_json({"type": "error", "code": exc.code, "message": exc.message})
             await websocket.close(code=close_code, reason=exc.code)
             return
-
-        system_instruction = build_aura_live_academic_system_instruction(
-            academic_ctx,
-            language=settings.V2_LIVE_LANGUAGE,
-        )
-        kickoff_prompt = build_aura_live_kickoff_prompt(academic_ctx)
-        context_prep_ms = academic_ctx.prep_latency_ms
-        academic_session_id = str(academic_ctx.session_id)
     else:
         system_instruction = build_aura_live_system_instruction(
             project_title=project_title,
@@ -211,9 +314,16 @@ async def aura_v2_live_websocket(websocket: WebSocket) -> None:
         kickoff_prompt=kickoff_prompt,
         context_prep_ms=context_prep_ms,
         academic_session_id=academic_session_id,
+        initial_stage=initial_stage,
     )
     gateway = container.build_v2_live_gateway()
-    bridge = AuraV2LiveBridge(gateway=gateway, config=config)
+    bridge = AuraV2LiveBridge(
+        gateway=gateway,
+        config=config,
+        stage_context_resolver=lambda stg, doc_id, sess_id: _resolve_stage_context(
+            container, stg, doc_id, sess_id
+        ),
+    )
 
     try:
         await bridge.run(websocket)

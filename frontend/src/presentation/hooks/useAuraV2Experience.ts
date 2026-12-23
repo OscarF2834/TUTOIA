@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { AuraV2ScriptId } from "@/domain/models/auraV2";
+import type { AuraV2ScriptId, AuraV2Stage } from "@/domain/models/auraV2";
+import type {
+  AuraV2LiveBackendStatus,
+  AuraV2LiveControllerStatus,
+  AuraV2LiveNativeStage,
+  AuraV2LiveUserIntent,
+} from "@/domain/models/auraV2Live";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { createInitialAuraV2Snapshot, transitionAuraV2State } from "@/domain/states/auraV2StateMachine";
+import { fetchAuraV2LiveStatus } from "@/infrastructure/api/auraV2LiveClient";
 import {
   buildCompletedSpeechRequest,
   buildReadyConfirmationSpeechRequest,
@@ -10,11 +17,53 @@ import {
 import { useAuraV2Confirmation } from "@/presentation/hooks/useAuraV2Confirmation";
 import { useAuraV2DefenseFlow } from "@/presentation/hooks/useAuraV2DefenseFlow";
 import { useAuraV2DocumentSelection } from "@/presentation/hooks/useAuraV2DocumentSelection";
+import { useAuraV2LiveController } from "@/presentation/hooks/useAuraV2LiveController";
 import { useAuraV2VoicePlayback } from "@/presentation/hooks/useAuraV2VoicePlayback";
+
+export interface AuraV2NativeLiveModeView {
+  readonly available: boolean;
+  readonly active: boolean;
+  readonly status: AuraV2LiveControllerStatus;
+  readonly isMuted: boolean;
+  readonly isAuraSpeaking: boolean;
+  readonly isUserSpeaking: boolean;
+  readonly notice: string | null;
+  readonly startLive: () => void;
+  readonly pauseLive: () => void;
+  readonly reconnectLive: () => void;
+  readonly toggleMute: () => void;
+  readonly interrupt: () => void;
+}
+
+function mapStageToLiveStage(stage: AuraV2Stage): AuraV2LiveNativeStage {
+  if (stage === "REQUESTING_DOCUMENT" || stage === "AWAITING_DOCUMENT" || stage === "DOCUMENT_SELECTED" || stage === "DOCUMENT_ERROR" || stage === "DOCUMENT_READY_FOR_ANALYSIS") {
+    return "UPLOAD";
+  }
+  if (stage === "ANALYZING_DOCUMENT") return "ANALYZING";
+  if (stage === "DOCUMENT_SUMMARY") return "SUMMARY";
+  if (stage === "AWAITING_READY_CONFIRM") return "CONFIRMATION";
+  if (
+    stage === "PREPARING_DEFENSE" ||
+    stage === "DEFENSE_ACTIVE" ||
+    stage === "DEFENSE_READY_TO_LISTEN" ||
+    stage === "DEFENSE_REQUESTING_PERMISSION" ||
+    stage === "DEFENSE_LISTENING" ||
+    stage === "DEFENSE_PROCESSING_AUDIO" ||
+    stage === "DEFENSE_ANSWER_CAPTURED" ||
+    stage === "DEFENSE_EVALUATING_TURN" ||
+    stage === "DEFENSE_COMPLETED" ||
+    stage === "DEFENSE_ERROR"
+  ) {
+    return "DEFENSE_QUESTION";
+  }
+  return "WELCOME";
+}
 
 export function useAuraV2Experience() {
   const [snapshot, dispatch] = useReducer(transitionAuraV2State, undefined, createInitialAuraV2Snapshot);
   const [isConfirmVoiceActive, setIsConfirmVoiceActive] = useState(false);
+  const [liveBackendStatus, setLiveBackendStatus] = useState<AuraV2LiveBackendStatus | null>(null);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
 
   const docCallbacks = useMemo(
     () => ({
@@ -33,6 +82,11 @@ export function useAuraV2Experience() {
   isSummarySpeakingRef.current = snapshot.isSummarySpeaking;
   const confirmVoiceActiveRef = useRef(false);
   const confirmPromptRunIdRef = useRef(0);
+  const liveBackendStatusRef = useRef<AuraV2LiveBackendStatus | null>(null);
+  liveBackendStatusRef.current = liveBackendStatus;
+  const activeLiveStageRef = useRef<AuraV2LiveNativeStage | null>(null);
+  const pendingLiveQuestionResolveRef = useRef<((outcome: string) => void) | null>(null);
+  const defenseSessionIdRef = useRef<string | null>(null);
 
   const voice = useAuraV2VoicePlayback();
   const { playScript, playSessionSpeech, playClosingSpeech, stopSpeech, markAudioUnavailable, toggleMute } = voice;
@@ -40,6 +94,16 @@ export function useAuraV2Experience() {
   const confirmRef = useRef<ReturnType<typeof useAuraV2Confirmation> | null>(null);
   const startDefenseRef = useRef<(docId: string) => Promise<void>>(async () => {});
   const completedDocIdRef = useRef<string | null>(null);
+  const metadataStatusRef = useRef<string>("idle");
+  const analysisResultRef = useRef<FdcDocumentResult | null>(null);
+
+  const resolvePendingLiveQuestion = useCallback((outcome: string) => {
+    const fn = pendingLiveQuestionResolveRef.current;
+    if (fn) {
+      pendingLiveQuestionResolveRef.current = null;
+      fn(outcome);
+    }
+  }, []);
 
   const invalidateConfirmVoice = useCallback(() => {
     confirmPromptRunIdRef.current += 1;
@@ -68,14 +132,110 @@ export function useAuraV2Experience() {
     [invalidateConfirmVoice, stopSpeech],
   );
 
+  const handleLiveUserIntent = useCallback(
+    (intent: AuraV2LiveUserIntent) => {
+      if (!mountedRef.current) return;
+      // La máquina de estados conserva toda la autoridad: solo transiciona en etapas permitidas.
+      if (stageRef.current !== "AWAITING_READY_CONFIRM") return;
+      if (intent === "CONFIRM_READY") {
+        settleConfirmation("CONFIRM_READY");
+      } else if (intent === "REQUEST_MORE_TIME") {
+        settleConfirmation("REQUEST_MORE_TIME");
+      }
+    },
+    [settleConfirmation],
+  );
+
+  const liveController = useAuraV2LiveController({
+    externalTelemetryRef: voice.telemetryRef,
+    maxReconnects: 2,
+    idlePauseMs: 45_000,
+    onReady: () => {
+      if (!mountedRef.current) return;
+      setLiveNotice(null);
+      if (stageRef.current === "WELCOME_PREPARING_SPEECH" || stageRef.current === "WELCOME_AUTOPLAY_BLOCKED") {
+        dispatch({ type: "SPEECH_STARTED" });
+      }
+    },
+    onSpeakingChange: (speaking) => {
+      if (!mountedRef.current) return;
+      const st = stageRef.current;
+      if (st === "WELCOME_PREPARING_SPEECH" && speaking) {
+        dispatch({ type: "SPEECH_STARTED" });
+      } else if (st === "DOCUMENT_SUMMARY") {
+        dispatch({ type: speaking ? "SUMMARY_SPEECH_STARTED" : "SUMMARY_SPEECH_ENDED" });
+      } else if (st === "AWAITING_READY_CONFIRM") {
+        dispatch({ type: speaking ? "CONFIRM_SPEECH_STARTED" : "CONFIRM_SPEECH_ENDED" });
+      } else if ((st === "DEFENSE_ACTIVE" || st === "DEFENSE_READY_TO_LISTEN") && speaking) {
+        dispatch({ type: "DEFENSE_QUESTION_SPEECH_STARTED" });
+      }
+    },
+    onTurnComplete: () => {
+      if (!mountedRef.current) return;
+      const st = stageRef.current;
+      if (st === "WELCOME_SPEAKING") {
+        dispatch({ type: "SPEECH_ENDED" });
+      } else if (st === "REQUESTING_DOCUMENT") {
+        dispatch({ type: "DOCUMENT_PROMPT_ENDED" });
+      } else if (
+        st === "DOCUMENT_SUMMARY" &&
+        activeLiveStageRef.current === "SUMMARY" &&
+        metadataStatusRef.current === "ready" &&
+        analysisResultRef.current
+      ) {
+        dispatch({ type: "ENTER_READY_CONFIRM" });
+        stageRef.current = "AWAITING_READY_CONFIRM";
+        activeLiveStageRef.current = "CONFIRMATION";
+        liveControllerRef.current?.updateStage({
+          stage: "CONFIRMATION",
+          documentId: completedDocIdRef.current ?? analysisResultRef.current.documentId,
+          triggerPrompt: true,
+        });
+      }
+      resolvePendingLiveQuestion("tts");
+    },
+    onInterrupted: () => {
+      if (!mountedRef.current) return;
+      resolvePendingLiveQuestion("tts");
+    },
+    onUserIntent: handleLiveUserIntent,
+    onExpired: (message) => {
+      if (!mountedRef.current) return;
+      setLiveNotice(message);
+      resolvePendingLiveQuestion("failed");
+    },
+    onFallbackToTraditional: (reason) => {
+      if (!mountedRef.current) return;
+      setLiveNotice(reason);
+      resolvePendingLiveQuestion("failed");
+      if (stageRef.current === "WELCOME_PREPARING_SPEECH" || stageRef.current === "WELCOME_SPEAKING") {
+        dispatch({ type: "SPEECH_FAILED", reason });
+      }
+    },
+  });
+  const liveControllerRef = useRef(liveController);
+  liveControllerRef.current = liveController;
+
+  const isLiveControllingAudio = liveController.isControllingAudio;
+  const isLiveControllingRef = useRef(isLiveControllingAudio);
+  isLiveControllingRef.current = isLiveControllingAudio;
+
   const confirmation = useAuraV2Confirmation({
     onListeningChange: (listening) => {
       if (!mountedRef.current || stageRef.current !== "AWAITING_READY_CONFIRM") return;
+      if (isLiveControllingRef.current) return;
       if (listening && confirmVoiceActiveRef.current) return;
       dispatch({ type: listening ? "CONFIRM_LISTENING_STARTED" : "CONFIRM_LISTENING_STOPPED" });
     },
     onIntent: (intent) => {
-      if (!mountedRef.current || stageRef.current !== "AWAITING_READY_CONFIRM" || confirmVoiceActiveRef.current) return;
+      if (
+        !mountedRef.current ||
+        stageRef.current !== "AWAITING_READY_CONFIRM" ||
+        confirmVoiceActiveRef.current ||
+        isLiveControllingRef.current
+      ) {
+        return;
+      }
       if (intent === "affirmative") settleConfirmation("CONFIRM_READY");
       else if (intent === "negative") settleConfirmation("REQUEST_MORE_TIME");
       else dispatch({ type: "CONFIRM_AMBIGUOUS" });
@@ -85,9 +245,87 @@ export function useAuraV2Experience() {
   const { reset: resetConfirmation, startListening: rawStartListening, stopListening } = confirmation;
 
   const startConfirmListeningSafe = useCallback(() => {
-    if (confirmVoiceActiveRef.current || stageRef.current !== "AWAITING_READY_CONFIRM") return;
+    if (
+      isLiveControllingRef.current ||
+      confirmVoiceActiveRef.current ||
+      stageRef.current !== "AWAITING_READY_CONFIRM"
+    ) {
+      return;
+    }
     rawStartListening();
   }, [rawStartListening]);
+
+  const startNativeLive = useCallback(
+    async (explicitStage?: AuraV2LiveNativeStage, triggerPrompt = true) => {
+      const cfg = liveBackendStatusRef.current;
+      if (!cfg?.enabled || !cfg?.nativeEnabled) return false;
+      // Exclusión mutua estricta: detener Edge TTS y dictado tradicional antes de abrir Live.
+      invalidateConfirmVoice();
+      stopSpeech();
+      stopListening("paused");
+      setLiveNotice(null);
+      const targetStage = explicitStage ?? mapStageToLiveStage(stageRef.current);
+      activeLiveStageRef.current = targetStage;
+      return liveControllerRef.current.connect({
+        wsPath: cfg.wsPath,
+        mode: "native",
+        stage: targetStage,
+        documentId: completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null,
+        sessionId: defenseSessionIdRef.current,
+        triggerPrompt,
+      });
+    },
+    [invalidateConfirmVoice, stopListening, stopSpeech],
+  );
+
+  const playScriptOrLive = useCallback(
+    async (
+      scriptId: AuraV2ScriptId,
+      params: Readonly<Record<string, string>> = {},
+      options: {
+        trackAsDocumentPrompt?: boolean;
+        allowAutoplayBlocked?: boolean;
+        hooks?: { onStarted?: () => void; onFinished?: (outcome: string) => void; onFailed?: () => void };
+      } = {},
+    ) => {
+      if (isLiveControllingRef.current) {
+        if (scriptId === "DEFENSE_STARTING") {
+          options.hooks?.onFinished?.("tts");
+          return "tts" as const;
+        }
+        return "tts" as const;
+      }
+      return playScript(scriptId, params, options);
+    },
+    [playScript],
+  );
+
+  const playSessionSpeechOrLive = useCallback(
+    async (
+      sessionId: string,
+      fallbackText: string,
+      hooks?: { onStarted?: () => void; onFinished?: (outcome: string) => void; onFailed?: () => void },
+    ) => {
+      if (isLiveControllingRef.current) {
+        activeLiveStageRef.current = "DEFENSE_QUESTION";
+        const sent = liveControllerRef.current.updateStage({
+          stage: "DEFENSE_QUESTION",
+          sessionId,
+          triggerPrompt: true,
+        });
+        if (sent) {
+          hooks?.onStarted?.();
+          const outcome = await new Promise<string>((resolve) => {
+            pendingLiveQuestionResolveRef.current = resolve;
+          });
+          hooks?.onFinished?.(outcome);
+          return outcome;
+        }
+      }
+      return playSessionSpeech(sessionId, fallbackText, hooks);
+    },
+    [playSessionSpeech],
+  );
 
   const playContextScript = useCallback(
     async (
@@ -96,6 +334,30 @@ export function useAuraV2Experience() {
       isSummary = false,
       readyDoc: FdcDocumentResult | null = null,
     ) => {
+      if (isLiveControllingRef.current) {
+        if (scriptId === "REQUEST_FDC_125") {
+          activeLiveStageRef.current = "UPLOAD";
+          liveControllerRef.current.updateStage({ stage: "UPLOAD", triggerPrompt: true });
+          return;
+        }
+        if (scriptId === "ANALYSIS_STARTED") {
+          activeLiveStageRef.current = "ANALYZING";
+          liveControllerRef.current.updateStage({ stage: "ANALYZING", triggerPrompt: true });
+          return;
+        }
+        if (isSummary) {
+          const docId = readyDoc?.documentId ?? completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null;
+          if (docId) {
+            activeLiveStageRef.current = "SUMMARY";
+            liveControllerRef.current.updateStage({
+              stage: "SUMMARY",
+              documentId: docId,
+              triggerPrompt: true,
+            });
+            return;
+          }
+        }
+      }
       const outcome = await playScript(scriptId, params, {
         trackAsDocumentPrompt: !isSummary,
         hooks: {
@@ -127,6 +389,15 @@ export function useAuraV2Experience() {
   );
 
   const playWelcome = useCallback(async () => {
+    const cfg = liveBackendStatusRef.current;
+    if (cfg?.enabled && cfg?.nativeEnabled) {
+      dispatch({ type: "REQUEST_WELCOME_SPEECH" });
+      const ok = await startNativeLive("WELCOME", true);
+      if (!ok && mountedRef.current) {
+        dispatch({ type: "AUTOPLAY_BLOCKED" });
+      }
+      return;
+    }
     dispatch({ type: "REQUEST_WELCOME_SPEECH" });
     const outcome = await playScript("WELCOME_INTRO", {}, {
       allowAutoplayBlocked: true,
@@ -144,7 +415,7 @@ export function useAuraV2Experience() {
     } else if (outcome === "tts" || outcome === "browser") {
       dispatch({ type: "SPEECH_ENDED" });
     }
-  }, [playScript, markAudioUnavailable]);
+  }, [playScript, markAudioUnavailable, startNativeLive]);
 
   const analysis = useAuraV2Analysis({
     onStart: () => dispatch({ type: "START_ANALYSIS" }),
@@ -158,9 +429,7 @@ export function useAuraV2Experience() {
   });
   const { resetAnalysis, startAnalysis, cancelAnalysis, retryMetadata } = analysis;
 
-  const metadataStatusRef = useRef(analysis.metadataStatus);
   metadataStatusRef.current = analysis.metadataStatus;
-  const analysisResultRef = useRef(analysis.analysisResult);
   analysisResultRef.current = analysis.analysisResult;
   completedDocIdRef.current = analysis.completedDocId;
 
@@ -170,15 +439,25 @@ export function useAuraV2Experience() {
     isSummarySpeakingRef,
     telemetryRef: voice.telemetryRef,
     dispatch,
-    playScript,
-    playSessionSpeech,
+    playScript: playScriptOrLive,
+    playSessionSpeech: playSessionSpeechOrLive,
     playClosingSpeech,
     stopSpeech,
   });
+  defenseSessionIdRef.current = defenseFlow.defenseSession?.sessionId ?? null;
   startDefenseRef.current = defenseFlow.startDefense;
   const { resetDefenseFlow } = defenseFlow;
 
   playReadyPromptRef.current = async (doc: FdcDocumentResult | null) => {
+    if (isLiveControllingRef.current) {
+      activeLiveStageRef.current = "CONFIRMATION";
+      liveControllerRef.current.updateStage({
+        stage: "CONFIRMATION",
+        documentId: doc?.documentId ?? completedDocIdRef.current ?? null,
+        triggerPrompt: true,
+      });
+      return;
+    }
     const runId = ++confirmPromptRunIdRef.current;
     confirmVoiceActiveRef.current = true;
     setIsConfirmVoiceActive(true);
@@ -207,7 +486,24 @@ export function useAuraV2Experience() {
     const timer = window.setTimeout(() => {
       if (!mountedRef.current || didAutoAttemptRef.current) return;
       didAutoAttemptRef.current = true;
-      void playWelcome();
+      void (async () => {
+        try {
+          const liveStatus = await fetchAuraV2LiveStatus();
+          if (!mountedRef.current) return;
+          setLiveBackendStatus(liveStatus);
+          liveBackendStatusRef.current = liveStatus;
+          if (liveStatus.enabled && liveStatus.nativeEnabled) {
+            // El micrófono requiere gesto explícito del usuario: evitar Edge TTS innecesario.
+            dispatch({ type: "AUTOPLAY_BLOCKED" });
+            return;
+          }
+        } catch {
+          // Respaldo silencioso al flujo tradicional cuando Live no esté disponible.
+        }
+        if (mountedRef.current) {
+          void playWelcome();
+        }
+      })();
     }, 0);
     return () => {
       window.clearTimeout(timer);
@@ -215,26 +511,36 @@ export function useAuraV2Experience() {
       didAutoAttemptRef.current = false;
       confirmPromptRunIdRef.current += 1;
       confirmVoiceActiveRef.current = false;
+      resolvePendingLiveQuestion("cancelled");
     };
-  }, [playWelcome]);
+  }, [playWelcome, resolvePendingLiveQuestion]);
 
   const resetStageResources = useCallback(() => {
     invalidateConfirmVoice();
+    resolvePendingLiveQuestion("cancelled");
     stopSpeech();
     resetConfirmation();
     resetDefenseFlow();
     resetAnalysis();
-  }, [invalidateConfirmVoice, resetAnalysis, resetConfirmation, resetDefenseFlow, stopSpeech]);
+  }, [invalidateConfirmVoice, resetAnalysis, resetConfirmation, resetDefenseFlow, resolvePendingLiveQuestion, stopSpeech]);
 
   const handleClearFile = useCallback(() => {
     resetStageResources();
     clearSelectedDocument();
     dispatch({ type: "CLEAR_DOCUMENT" });
+    if (isLiveControllingRef.current) {
+      activeLiveStageRef.current = "UPLOAD";
+      liveControllerRef.current.updateStage({ stage: "UPLOAD", triggerPrompt: false });
+    }
   }, [clearSelectedDocument, resetStageResources]);
 
   const handleBackToWelcome = useCallback(() => {
     resetStageResources();
     dispatch({ type: "BACK_TO_WELCOME" });
+    if (isLiveControllingRef.current) {
+      activeLiveStageRef.current = "WELCOME";
+      liveControllerRef.current.updateStage({ stage: "WELCOME", triggerPrompt: false });
+    }
   }, [resetStageResources]);
 
   const readySpeechParams = useMemo(
@@ -242,13 +548,51 @@ export function useAuraV2Experience() {
     [analysis.analysisResult],
   );
 
+  const liveMode: AuraV2NativeLiveModeView = {
+    available: Boolean(liveBackendStatus?.enabled && liveBackendStatus?.nativeEnabled),
+    active: isLiveControllingAudio,
+    status: liveController.status,
+    isMuted: liveController.isMuted,
+    isAuraSpeaking: liveController.isAuraSpeaking,
+    isUserSpeaking: liveController.isUserSpeaking,
+    notice: liveNotice ?? liveController.errorMessage,
+    startLive: () => void startNativeLive(),
+    pauseLive: () => {
+      liveControllerRef.current.pause();
+      resolvePendingLiveQuestion("cancelled");
+    },
+    reconnectLive: () => {
+      invalidateConfirmVoice();
+      stopSpeech();
+      stopListening("paused");
+      setLiveNotice(null);
+      void startNativeLive(mapStageToLiveStage(stageRef.current), true);
+    },
+    toggleMute: liveController.toggleMute,
+    interrupt: liveController.interrupt,
+  };
+
+  const oralCaptureWithMutualExclusion = {
+    ...defenseFlow.oralCapture,
+    startCapture: async () => {
+      // Exclusión mutua estricta de micrófono al grabar respuesta formal para evaluación.
+      if (isLiveControllingRef.current) {
+        liveControllerRef.current.pause();
+        resolvePendingLiveQuestion("cancelled");
+      }
+      await defenseFlow.oralCapture.startCapture();
+    },
+  };
+
   return {
     ...snapshot,
-    isMuted: voice.isMuted,
+    isMuted: isLiveControllingAudio ? liveController.isMuted : voice.isMuted,
     isSpeakingDocumentPrompt: voice.isSpeakingDocumentPrompt,
     isConfirmVoiceActive,
     voiceStatus: voice.voiceStatus,
     telemetryRef: voice.telemetryRef,
+    liveMode,
+    liveLabEnabled: Boolean(liveBackendStatus?.enabled),
     selectedDocument,
     progress: analysis.progress,
     analysisResult: analysis.analysisResult,
@@ -256,15 +600,25 @@ export function useAuraV2Experience() {
     metadataStatus: analysis.metadataStatus,
     defenseSession: defenseFlow.defenseSession,
     defenseResults: defenseFlow.defenseResults,
-    isDefenseVoiceBusy: defenseFlow.isDefenseVoiceBusy,
+    isDefenseVoiceBusy: defenseFlow.isDefenseVoiceBusy || (isLiveControllingAudio && liveController.isAuraSpeaking),
     defenseAudioIssue: defenseFlow.defenseAudioIssue,
-    oralCapture: defenseFlow.oralCapture,
+    oralCapture: oralCaptureWithMutualExclusion,
     readySpeechParams,
     confirmMicStatus: confirmation.micStatus,
     confirmMicSupported: confirmation.isSupported,
     confirmInterimTranscript: confirmation.interimTranscript,
-    handleToggleMute: toggleMute,
+    handleToggleMute: isLiveControllingAudio ? liveController.toggleMute : toggleMute,
     handleReplay: () => {
+      if (isLiveControllingRef.current) {
+        const liveStage = mapStageToLiveStage(snapshot.stage);
+        liveControllerRef.current.updateStage({
+          stage: liveStage,
+          documentId: completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null,
+          sessionId: defenseSessionIdRef.current,
+          triggerPrompt: true,
+        });
+        return;
+      }
       const st = snapshot.stage;
       if (
         st === "ANALYZING_DOCUMENT" || st === "PREPARING_DEFENSE" || st === "DEFENSE_ERROR" ||

@@ -21,6 +21,7 @@ from app.domain.ports.repositories import (
 )
 from app.domain.strategies.aura_v2_live_policy import (
     AuraV2LiveAcademicContext,
+    AuraV2LiveDocumentContext,
     AuraV2LiveTurnSnippet,
 )
 
@@ -140,6 +141,70 @@ class PrepareV2LiveAcademicContextUseCase:
             current_q.index,
             is_follow_up,
             len(snippets),
+            prep_ms,
+        )
+        return ctx
+
+
+class PrepareV2LiveDocumentContextUseCase:
+    """Valida un F-DC-125 analizado y construye su contexto compacto en solo lectura."""
+
+    def __init__(
+        self,
+        project_repo: ProjectRepositoryPort,
+        document_repo: FdcDocumentRepositoryPort,
+        analysis_repo: FdcAnalysisRepositoryPort,
+    ) -> None:
+        self._project_repo = project_repo
+        self._document_repo = document_repo
+        self._analysis_repo = analysis_repo
+
+    def execute(self, document_id: UUID) -> AuraV2LiveDocumentContext:
+        """Recupera proyecto y síntesis F-DC-125 sin re-analizar ni releer el PDF."""
+        started = time.perf_counter()
+        document = self._document_repo.get(document_id)
+        if document is None:
+            raise FdcDocumentNotFoundError(
+                message=f"No existe el documento F-DC-125 '{document_id}'.",
+                context={"document_id": str(document_id)},
+            )
+        if document.fdc_type != FdcType.FDC_125:
+            raise UnsupportedFdcTypeError(
+                message="AURA Live nativo solo admite informes finales en formato F-DC-125.",
+                context={"document_id": str(document.id), "fdc_type": document.fdc_type.value},
+            )
+        project = self._project_repo.get(document.project_id)
+        analysis = self._analysis_repo.get_by_document_id(document.id)
+        if project is None or analysis is None:
+            raise FdcDocumentNotFoundError(
+                message="El documento F-DC-125 aún no tiene análisis completo disponible.",
+                context={"document_id": str(document.id)},
+            )
+        syn = analysis.academic_synthesis
+        prep_ms = max(0, int((time.perf_counter() - started) * 1000))
+        ctx = AuraV2LiveDocumentContext(
+            document_id=document.id,
+            project_title=project.title,
+            academic_program=project.academic_program,
+            modality=project.modality.value,
+            authors_greeting=project.formatted_authors_greeting(),
+            is_team=project.is_team(),
+            overall_coherence_level=analysis.overall_coherence_level,
+            detected_gaps_count=len(analysis.detected_gaps),
+            central_problem=syn.central_problem,
+            general_objective=syn.general_objective,
+            specific_objectives=tuple(syn.specific_objectives),
+            research_type_and_approach=syn.research_type_and_approach,
+            phases_or_stages=tuple(syn.phases_or_stages),
+            technologies_and_instruments=tuple(syn.technologies_and_instruments),
+            validation_scope=syn.validation_scope or "",
+            results_summary=syn.results_and_conclusions_summary or "",
+            prep_latency_ms=prep_ms,
+        )
+        logger.info(
+            "Contexto documental Live preparado | document_id=%s | gaps=%d | prep_ms=%d",
+            document.id,
+            len(analysis.detected_gaps),
             prep_ms,
         )
         return ctx

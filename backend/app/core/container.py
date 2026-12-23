@@ -17,7 +17,10 @@ from app.application.use_cases.get_defense_session import GetDefenseSessionUseCa
 from app.application.use_cases.get_fdc_analysis import GetFdcAnalysisUseCase
 from app.application.use_cases.ingest_and_analyze_fdc import IngestAndAnalyzeFdcUseCase
 from app.application.use_cases.list_defense_history import ListDefenseHistoryUseCase
-from app.application.use_cases.prepare_v2_live_context import PrepareV2LiveAcademicContextUseCase
+from app.application.use_cases.prepare_v2_live_context import (
+    PrepareV2LiveAcademicContextUseCase,
+    PrepareV2LiveDocumentContextUseCase,
+)
 from app.application.use_cases.record_human_evaluation import RecordHumanEvaluationUseCase
 from app.application.use_cases.submit_defense_turn import SubmitDefenseTurnUseCase
 from app.application.use_cases.synthesize_aura_speech import SynthesizeAuraSpeechUseCase
@@ -288,6 +291,17 @@ class Container:
             document_repo=SqlAlchemyFdcDocumentRepository(session),
             analysis_repo=SqlAlchemyFdcAnalysisRepository(session),
             defense_repo=SqlAlchemyDefenseRepository(session),
+        )
+
+    def prepare_v2_live_document_context_uc(
+        self,
+        session: Session,
+    ) -> PrepareV2LiveDocumentContextUseCase:
+        """Construye el caso de uso de solo lectura para contexto documental F-DC-125 en Live."""
+        return PrepareV2LiveDocumentContextUseCase(
+            project_repo=SqlAlchemyProjectRepository(session),
+            document_repo=SqlAlchemyFdcDocumentRepository(session),
+            analysis_repo=SqlAlchemyFdcAnalysisRepository(session),
         )
 
     def aura_v2_session_facade(self, session: Session) -> AuraV2SessionFacade:

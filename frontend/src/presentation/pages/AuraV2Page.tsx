@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { AuraV2AnalysisSummary } from "@/presentation/components/features/v2/AuraV2AnalysisSummary";
 import { AuraV2ControlDock } from "@/presentation/components/features/v2/AuraV2ControlDock";
 import { AuraV2DefenseStage } from "@/presentation/components/features/v2/AuraV2DefenseStage";
@@ -7,7 +6,6 @@ import { AuraV2Shell } from "@/presentation/components/features/v2/AuraV2Shell";
 import { AuraV2Sphere } from "@/presentation/components/features/v2/AuraV2Sphere";
 import { AuraV2UploadStage } from "@/presentation/components/features/v2/AuraV2UploadStage";
 import { AuraV2WelcomeStage } from "@/presentation/components/features/v2/AuraV2WelcomeStage";
-import { fetchAuraV2LiveStatus } from "@/infrastructure/api/auraV2LiveClient";
 import { useAuraV2Experience } from "@/presentation/hooks/useAuraV2Experience";
 
 export interface AuraV2PageProps {
@@ -17,21 +15,6 @@ export interface AuraV2PageProps {
 
 export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProps) {
   const experience = useAuraV2Experience();
-  const [liveLabEnabled, setLiveLabEnabled] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    fetchAuraV2LiveStatus()
-      .then((status) => {
-        if (active) setLiveLabEnabled(status.enabled);
-      })
-      .catch(() => {
-        if (active) setLiveLabEnabled(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
   const isPreparingVoice = experience.stage === "WELCOME_PREPARING_SPEECH";
   const isAnalyzing = experience.stage === "ANALYZING_DOCUMENT";
   const isSummary = experience.stage === "DOCUMENT_SUMMARY";
@@ -69,13 +52,22 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
   const isSpeakingNow =
     experience.stage === "WELCOME_SPEAKING" ||
     experience.isSpeakingDocumentPrompt ||
-    experience.isSummarySpeaking;
+    experience.isSummarySpeaking ||
+    (experience.liveMode.active && experience.liveMode.isAuraSpeaking);
+  const sphereVisualState =
+    isAnalyzing || experience.stage === "PREPARING_DEFENSE" || experience.stage === "DEFENSE_EVALUATING_TURN"
+      ? "analizando"
+      : experience.liveMode.active
+        ? experience.liveMode.isAuraSpeaking
+          ? "hablando"
+          : "escuchando"
+        : experience.visualState;
 
   return (
     <AuraV2Shell onBackToV1={onBackToV1} stageLabel={stageLabel}>
       <div className="flex w-full max-w-4xl flex-col items-center">
         <AuraV2Sphere
-          visualState={experience.visualState}
+          visualState={sphereVisualState}
           telemetryRef={experience.telemetryRef}
           statusLabelOverride={
             isPreparingVoice
@@ -131,7 +123,8 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             onToggleAutoSilence={experience.oralCapture.toggleAutoStopOnSilence}
             onNewDocument={experience.handleClearFile}
             onBackToWelcome={experience.handleBackToWelcome}
-            canOpenLiveLab={liveLabEnabled && Boolean(onOpenLiveLab)}
+            isLiveActive={experience.liveMode.active}
+            canOpenLiveLab={experience.liveLabEnabled && !experience.liveMode.active && Boolean(onOpenLiveLab)}
             onOpenLiveLab={onOpenLiveLab}
           />
         ) : isAwaitingConfirm ? (
@@ -143,7 +136,8 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             micSupported={experience.confirmMicSupported}
             interimTranscript={experience.confirmInterimTranscript}
             isSpeakingPrompt={experience.isConfirmVoiceActive}
-            lastNotice={experience.lastNotice}
+            isLiveActive={experience.liveMode.active}
+            lastNotice={experience.lastNotice ?? experience.liveMode.notice}
             onConfirmReady={experience.handleConfirmReady}
             onNeedMoreTime={experience.handleNeedMoreTime}
             onStartMic={experience.handleStartConfirmMic}
@@ -184,6 +178,15 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
           />
         )}
 
+        {experience.liveMode.notice && !isAwaitingConfirm && (
+          <p
+            role="status"
+            className="mt-3 max-w-xl rounded-xl border border-amber-400/25 bg-amber-950/25 px-3.5 py-2 text-center text-xs text-amber-100/95"
+          >
+            {experience.liveMode.notice}
+          </p>
+        )}
+
         <div className="mt-4">
           <AuraV2ControlDock
             isMuted={experience.isMuted}
@@ -199,6 +202,7 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
               isCaptureBusy
             }
             voiceStatus={experience.voiceStatus}
+            liveMode={experience.liveMode}
             onToggleMute={experience.handleToggleMute}
             onReplay={experience.handleReplay}
           />

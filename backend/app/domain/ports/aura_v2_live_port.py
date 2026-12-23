@@ -15,6 +15,9 @@ LiveEventType = Literal[
     "turn_complete",
     "provider_idle",
     "usage",
+    "stage_updated",
+    "user_intent",
+    "context_update_requires_reconnect",
     "error",
     "closed",
 ]
@@ -69,6 +72,7 @@ class AuraV2LiveConnectConfig:
     kickoff_prompt: str | None = None
     context_prep_ms: int | None = None
     academic_session_id: str | None = None
+    initial_stage: str | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +160,9 @@ class AuraV2LiveSessionPort(Protocol):
 
     async def interrupt(self) -> None:
         """Señaliza interrupción (barge-in) del usuario."""
+
+    async def update_context(self, system_instruction: str) -> bool:
+        """Actualiza las instrucciones de contexto en caliente si el proveedor lo soporta."""
 
     def receive_events(self) -> AsyncIterator[LiveServerEvent]:
         """Itera los eventos normalizados emitidos por el proveedor."""

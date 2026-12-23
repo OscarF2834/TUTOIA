@@ -2,6 +2,8 @@ import type {
   AuraV2LiveAcademicContextPreview,
   AuraV2LiveBackendStatus,
   AuraV2LiveMetrics,
+  AuraV2LiveNativeStage,
+  AuraV2LiveUserIntent,
 } from "@/domain/models/auraV2Live";
 import type { LiveTranscriptMode } from "@/domain/rules/auraV2LiveTranscript";
 import { httpRequest } from "@/infrastructure/api/httpClient";
@@ -25,12 +27,14 @@ interface BackendLiveContextRaw {
 
 interface BackendLiveStatusRaw {
   enabled: boolean;
+  native_enabled?: boolean;
   mock_mode: boolean;
   model: string;
   fallback_models: string[];
   voice: string;
   language: string;
   ws_path: string;
+  max_duration_seconds?: number;
   api_key_configured: boolean;
 }
 
@@ -77,6 +81,14 @@ export interface LiveWsClientCallbacks {
   onInterrupted: (metrics: AuraV2LiveMetrics) => void;
   onTurnComplete: (metrics: AuraV2LiveMetrics) => void;
   onMetrics: (metrics: AuraV2LiveMetrics) => void;
+  onStageUpdated?: (stage: AuraV2LiveNativeStage, metrics: AuraV2LiveMetrics) => void;
+  onUserIntent?: (
+    intent: AuraV2LiveUserIntent,
+    stage: AuraV2LiveNativeStage,
+    transcript: string,
+  ) => void;
+  onContextRequiresReconnect?: (stage: AuraV2LiveNativeStage, reason: string) => void;
+  onSessionExpired?: (reason: string, message: string) => void;
   onError: (code: string, message: string) => void;
   onClose: (reason: string) => void;
 }
@@ -127,12 +139,14 @@ export async function fetchAuraV2LiveStatus(): Promise<AuraV2LiveBackendStatus> 
   const raw = await httpRequest<BackendLiveStatusRaw>("/api/v2/aura/live/status");
   return {
     enabled: raw.enabled,
+    nativeEnabled: Boolean(raw.native_enabled),
     mockMode: raw.mock_mode,
     model: raw.model,
     fallbackModels: raw.fallback_models,
     voice: raw.voice,
     language: raw.language,
     wsPath: raw.ws_path,
+    maxDurationSeconds: Number(raw.max_duration_seconds ?? 180),
     apiKeyConfigured: raw.api_key_configured,
   };
 }
@@ -177,7 +191,15 @@ export class AuraV2LiveWsClient {
 
   connect(
     wsPath: string,
-    startPayload: { sessionId?: string | null; projectTitle?: string; contextSummary?: string },
+    startPayload: {
+      mode?: "lab" | "native";
+      stage?: AuraV2LiveNativeStage;
+      documentId?: string | null;
+      sessionId?: string | null;
+      projectTitle?: string;
+      contextSummary?: string;
+      triggerPrompt?: boolean;
+    },
   ): void {
     this.close();
     const url = buildAuraV2LiveWsUrl(wsPath);
@@ -188,9 +210,13 @@ export class AuraV2LiveWsClient {
       socket.send(
         JSON.stringify({
           type: "start",
+          mode: startPayload.mode ?? "lab",
+          stage: startPayload.stage ?? undefined,
+          document_id: startPayload.documentId?.trim() || undefined,
           session_id: startPayload.sessionId?.trim() || undefined,
           project_title: startPayload.projectTitle?.trim() || undefined,
           context_summary: startPayload.contextSummary?.trim() || undefined,
+          trigger_prompt: startPayload.triggerPrompt,
         }),
       );
     };
@@ -229,6 +255,30 @@ export class AuraV2LiveWsClient {
         this.callbacks.onTurnComplete(mapLiveMetrics(msg.metrics as BackendMetricsRaw));
       } else if (msgType === "metrics") {
         this.callbacks.onMetrics(mapLiveMetrics(msg.metrics as BackendMetricsRaw));
+      } else if (msgType === "stage_updated") {
+        this.callbacks.onStageUpdated?.(
+          String(msg.stage || "WELCOME") as AuraV2LiveNativeStage,
+          mapLiveMetrics(msg.metrics as BackendMetricsRaw),
+        );
+      } else if (msgType === "user_intent") {
+        this.callbacks.onUserIntent?.(
+          String(msg.intent || "") as AuraV2LiveUserIntent,
+          String(msg.stage || "WELCOME") as AuraV2LiveNativeStage,
+          String(msg.transcript || ""),
+        );
+      } else if (msgType === "context_update_requires_reconnect") {
+        this.callbacks.onContextRequiresReconnect?.(
+          String(msg.stage || "WELCOME") as AuraV2LiveNativeStage,
+          String(msg.reason || "provider_context_update_unsupported"),
+        );
+      } else if (msgType === "session_expired") {
+        this.callbacks.onSessionExpired?.(
+          String(msg.reason || "MAX_DURATION_REACHED"),
+          String(
+            msg.message ||
+              "La conexión en vivo alcanzó el límite de tiempo. Tu progreso académico se conserva.",
+          ),
+        );
       } else if (msgType === "error") {
         this.callbacks.onError(
           String(msg.code || "LIVE_ERROR"),
@@ -263,6 +313,27 @@ export class AuraV2LiveWsClient {
     if (clean && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "text_turn", text: clean }));
     }
+  }
+
+  sendUpdateStage(payload: {
+    stage: AuraV2LiveNativeStage;
+    documentId?: string | null;
+    sessionId?: string | null;
+    triggerPrompt?: boolean;
+  }): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.ws.send(
+      JSON.stringify({
+        type: "update_stage",
+        stage: payload.stage,
+        document_id: payload.documentId?.trim() || undefined,
+        session_id: payload.sessionId?.trim() || undefined,
+        trigger_prompt: payload.triggerPrompt ?? true,
+      }),
+    );
+    return true;
   }
 
   sendUserTurnEnd(): void {
