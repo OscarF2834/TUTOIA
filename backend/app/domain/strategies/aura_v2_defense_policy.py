@@ -1,5 +1,6 @@
 """Política académica exclusiva de TutoIA V2: exactamente 3 preguntas principales sobre F-DC-125."""
 from dataclasses import dataclass
+import hashlib
 
 from app.domain.entities.defense_enums import JuryProfile, Verdict
 from app.domain.entities.project import Project
@@ -46,6 +47,37 @@ V2_AXIS_SPECS: tuple[V2QuestionAxisSpec, ...] = (
 )
 
 
+V2_AXIS_ANGLES: dict[str, tuple[str, ...]] = {
+    "PROBLEMA_Y_FUNDAMENTACION": (
+        "delimitación del problema real frente al alcance del objetivo general y la pregunta problema",
+        "criterios de selección de referentes teóricos o tecnológicos frente a otras alternativas",
+        "pertinencia del contexto identificado en las UTS y evidencia inicial que justifica la intervención",
+    ),
+    "METODOLOGIA_Y_DESARROLLO": (
+        "decisiones de arquitectura, módulos o herramientas concretas y los trade-offs asumidos",
+        "articulación entre las fases ejecutadas y el cumplimiento verificable de los objetivos específicos",
+        "riesgos técnicos, restricciones o ajustes metodológicos enfrentados durante la construcción",
+    ),
+    "RESULTADOS_Y_VALIDACION": (
+        "métricas, pruebas o evidencia empírica obtenida y qué limitaciones reconocen en esa validación",
+        "correspondencia directa entre los hallazgos de validación y las conclusiones del informe",
+        "consolidación del alcance validado frente a posibles vacíos o escenarios no cubiertos",
+    ),
+}
+
+
+def resolve_v2_angle_indices(session_seed: str | None) -> tuple[int, int, int]:
+    """Deriva de forma determinista el índice de ángulo (0..2) por eje según la semilla de sesión."""
+    if not session_seed or not session_seed.strip():
+        return (0, 0, 0)
+    digest = hashlib.sha256(session_seed.strip().encode("utf-8")).digest()
+    return (
+        digest[0] % len(V2_AXIS_ANGLES[V2_THEMATIC_AXES[0]]),
+        digest[1] % len(V2_AXIS_ANGLES[V2_THEMATIC_AXES[1]]),
+        digest[2] % len(V2_AXIS_ANGLES[V2_THEMATIC_AXES[2]]),
+    )
+
+
 class AuraV2DefensePolicy:
     """Encapsula el arco conversacional de 3 preguntas principales de AURA V2 (F-DC-125)."""
 
@@ -60,6 +92,15 @@ class AuraV2DefensePolicy:
         if 0 <= index < len(V2_AXIS_SPECS):
             return V2_AXIS_SPECS[index].axis
         return V2_THEMATIC_AXES[-1]
+
+    def selected_angles(self, session_seed: str | None = None) -> tuple[str, str, str]:
+        """Retorna el ángulo de evaluación asignado a cada eje para la sesión dada."""
+        indices = resolve_v2_angle_indices(session_seed)
+        return (
+            V2_AXIS_ANGLES[V2_THEMATIC_AXES[0]][indices[0]],
+            V2_AXIS_ANGLES[V2_THEMATIC_AXES[1]][indices[1]],
+            V2_AXIS_ANGLES[V2_THEMATIC_AXES[2]][indices[2]],
+        )
 
     def build_v2_jury_guidance(
         self,
@@ -76,21 +117,26 @@ class AuraV2DefensePolicy:
         if jury_strategy.profile == JuryProfile.TECNICO_RIGUROSO:
             return (
                 f"Actúa como profesora y jurado técnica rigurosa pero respetuosa de las UTS conversando con {address} "
-                "sobre su informe final F-DC-125. Formula 3 preguntas principales profundas sobre riesgos técnicos, "
-                "supuestos de diseño y focos críticos detectados en vacios_detectados. "
+                "sobre su informe final F-DC-125. Prioriza decisiones técnicas, supuestos de diseño, "
+                "riesgos verificables y focos críticos de vacios_detectados. "
                 f"{oral_style}"
             )
         return (
             f"Actúa como profesora y jurado académica de las UTS dialogando con {address} sobre su informe final F-DC-125: "
             "tono cercano, respetuoso, fluido y formativo (no adversarial). "
-            "Formula 3 preguntas principales abiertas, claras y directas sobre el contenido real del documento. "
+            "Formula preguntas abiertas y específicas ancladas al contenido real del documento. "
             f"{oral_style}"
         )
 
-    def build_v2_question_arc(self, project: Project) -> str:
-        """Construye la instrucción de arco conversacional de 3 preguntas para F-DC-125."""
+    def build_v2_question_arc(
+        self,
+        project: Project,
+        session_seed: str | None = None,
+    ) -> str:
+        """Construye objetivos de evaluación por eje (no preguntas literales) para F-DC-125."""
         student_name = project.formatted_authors_greeting()
         is_team = project.is_team()
+        angle_0, angle_1, angle_2 = self.selected_angles(session_seed)
         team_note = (
             f" Sustentación en equipo con {student_name}: usa plural natural ('ustedes', 'cuéntenme') "
             "e involúcralos equilibradamente."
@@ -100,12 +146,19 @@ class AuraV2DefensePolicy:
         return (
             "SUSTENTACIÓN CONVERSACIONAL TUTOIA V2 — INFORME FINAL F-DC-125 (ENFOQUE RETROSPECTIVO/PASADO): "
             "El proyecto ya fue ejecutado y documentado en el F-DC-125. "
-            "Diseña EXACTAMENTE 3 preguntas principales (índices 0, 1 y 2), cada una breve (1 o 2 oraciones claras), "
-            "directa, conversacional y anclada a hallazgos reales del documento, SIN repetir la bienvenida inicial: "
-            f"0=PROBLEMA_Y_FUNDAMENTACION (menciona brevemente '{project.title}' y pregunta qué problemática real abordaron y qué referentes teóricos o tecnológicos sustentaron su solución); "
-            "1=METODOLOGIA_Y_DESARROLLO (indaga cómo aplicaron la metodología, arquitectura, herramientas o fases para cumplir los objetivos del proyecto); "
-            "2=RESULTADOS_Y_VALIDACION (indaga qué resultados concretos obtuvieron en pruebas o validación y cómo respaldan las conclusiones del informe). "
-            "Para cada pregunta incluye evaluation_focus interno (criterio esperado sin exponerlo en la pregunta), "
+            "Diseña EXACTAMENTE 3 preguntas principales (índices 0, 1 y 2) formuladas como preguntas originales "
+            "a partir de OBJETIVOS DE EVALUACIÓN, nunca copiando ni parafraseando literalmente estas instrucciones. "
+            "Cada pregunta debe anclarse explícitamente a al menos un elemento concreto del JSON del documento "
+            "(por ejemplo, un problema, objetivo específico, fase, herramienta/tecnología, métrica, resultado o vacío detectado), "
+            "mantener brevedad oral (1 o 2 oraciones claras) y evitar repetir la bienvenida inicial: "
+            f"0=PROBLEMA_Y_FUNDAMENTACION | Objetivo: evaluar dominio del problema real de '{project.title}' y su sustento conceptual/tecnológico | "
+            f"Ángulo sugerido para esta sesión: {angle_0}. "
+            "1=METODOLOGIA_Y_DESARROLLO | Objetivo: evaluar rigor y coherencia en la ejecución metodológica, técnica o de diseño | "
+            f"Ángulo sugerido para esta sesión: {angle_1}. "
+            "2=RESULTADOS_Y_VALIDACION | Objetivo: evaluar solidez de la evidencia de pruebas/validación y coherencia con las conclusiones | "
+            f"Ángulo sugerido para esta sesión: {angle_2}. "
+            "Prohibido inventar herramientas, cifras, fases o hallazgos que no aparezcan en el contexto JSON. "
+            "Para cada pregunta incluye evaluation_focus interno (criterio esperado según rúbrica sin exponerlo en la pregunta), "
             "source_section legible del F-DC-125 y hasta 50 términos técnicos del proyecto para custom_vocabulary."
             f"{team_note}"
         )

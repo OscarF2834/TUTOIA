@@ -1,6 +1,7 @@
 """Caso de uso: síntesis TTS V2 autorizada por session_id leyendo textos desde BD."""
 import asyncio
 from collections.abc import Callable
+import logging
 import time
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from app.domain.services.v2_speech_normalizer import normalize_v2_speech_text
 
 V2_EXPERIENCE_VERSION = "v2"
 MAX_SESSION_SPEECH_CHARS = 900
+logger = logging.getLogger("tutoia.v2.speech")
 
 
 class SynthesizeV2SessionSpeechUseCase:
@@ -91,6 +93,14 @@ class SynthesizeV2SessionSpeechUseCase:
             )
 
         latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+        logger.info(
+            "Voz V2 sintetizada | session_id=%s | script_id=%s | voice_provider=%s | fallback_reason=%s | latency_ms=%d",
+            session_id,
+            script_tag,
+            synthesized.model_used,
+            synthesized.fallback_reason or "none",
+            latency_ms,
+        )
         return SynthesizeV2SpeechResult(
             script_id=script_tag,
             audio_bytes=synthesized.audio_bytes,

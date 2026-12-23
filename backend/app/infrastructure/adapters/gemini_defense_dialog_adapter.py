@@ -137,10 +137,11 @@ class GeminiDefenseDialogAdapter:
             f"{payload.jury_strategy.build_turn_evaluation_guidance(payload.fdc_type, student_name, is_team)} "
             "Contrasta lo respondido oralmente contra el contenido real del FDC. "
             "Califica los 4 criterios (pertinencia, coherencia, fundamentacion, metodologia) en escala 0.0 a 5.0. "
-            "En transition_message redacta solo 1 o 2 frases afirmativas breves, conversacionales y con puntuación pausada usando el nombre del estudiante, "
-            "reaccionando a lo que acaba de explicar y dando paso al siguiente eje SIN signos de interrogación (¿ ni ?) ni formular preguntas, "
-            "porque la siguiente pregunta se anexará automáticamente a continuación. "
-            "Si necesitas contrapregunta, redáctala como una sola pregunta concreta y corta (máximo 2 oraciones), empezando con una reacción breve y cálida a lo dicho."
+            "En transition_message redacta solo 1 frase afirmativa breve y natural (máximo 20 palabras) usando el nombre del estudiante "
+            "para reaccionar brevemente a lo que acaba de explicar, SIN anticipar, resumir ni parafrasear la siguiente pregunta, "
+            "SIN anunciar el contenido de la próxima pregunta y SIN signos de interrogación (¿ ni ?). "
+            "Si necesitas contrapregunta, aprovecha la respuesta actual junto con historial_turnos_previos y los criterios más débiles "
+            "de la rúbrica para formular una sola pregunta concreta y corta (máximo 2 oraciones), empezando con una reacción breve a lo dicho."
         )
         prompt = self._build_eval_prompt(payload, student_name)
         schema = TurnEvaluationSchema.model_json_schema()
@@ -264,8 +265,22 @@ class GeminiDefenseDialogAdapter:
         follow_rule = (
             "Este turno YA es la contrapregunta: establece needs_follow_up=false y follow_up_question=null."
             if payload.is_follow_up_turn
-            else "Usa focos_aclaracion_apoyo solo si la respuesta fue muy vaga, incompleta o contradictoria para activar needs_follow_up=true con una contrapregunta constructiva."
+            else "Usa historial_turnos_previos, focos_aclaracion_apoyo y los criterios más débiles de la rúbrica para activar needs_follow_up=true con una contrapregunta pertinente solo si la respuesta fue vaga, incompleta o contradictoria."
         )
+        previous_summary = [
+            {
+                "turno": t.turn_number,
+                "eje": t.thematic_axis,
+                "es_contrapregunta": t.is_follow_up,
+                "pregunta": t.aura_question_text[:220],
+                "resumen_respuesta": " ".join(t.student_transcript.split())[:280],
+                "puntaje_ponderado": t.rubric_scores.weighted_score,
+                "criterios_a_reforzar": [
+                    c.code for c in t.rubric_scores.criteria if c.score < 4.0
+                ],
+            }
+            for t in payload.previous_turns[-6:]
+        ]
         eval_obj = {
             "nombre_estudiante": student_name,
             "sustentantes": payload.project.author_first_names(),
@@ -284,11 +299,12 @@ class GeminiDefenseDialogAdapter:
                 "focos_aclaracion_apoyo": [g.gap_description for g in payload.analysis.detected_gaps],
             },
             "rubrica": rubric_info,
+            "historial_turnos_previos": previous_summary,
             "eje": payload.question.thematic_axis,
             "seccion_fdc": payload.question.source_section,
             "foco_evaluacion": payload.question.evaluation_focus,
             "pregunta_formulada": payload.asked_text,
             "respuesta_estudiante": payload.student_transcript,
-            "siguiente_pregunta_planeada": payload.next_planned_question.question_text if payload.next_planned_question else None,
+            "siguiente_eje": payload.next_planned_question.thematic_axis if payload.next_planned_question else None,
         }
         return f"{follow_rule}\nDatos del turno:\n{json.dumps(eval_obj, ensure_ascii=False)}"

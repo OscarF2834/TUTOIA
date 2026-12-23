@@ -1,6 +1,7 @@
 """Funciones auxiliares puras para validar puntajes, aplicar decisiones y publicar eventos V2."""
 from dataclasses import replace
 from datetime import datetime, timezone
+import logging
 import math
 from uuid import uuid4
 
@@ -27,6 +28,8 @@ from app.domain.exceptions.fdc_exceptions import (
 )
 from app.domain.ports.defense_ai_ports import DefenseAiDialogPort, TurnEvaluationInput
 from app.domain.strategies.aura_v2_defense_policy import build_v2_defense_closing_message
+
+logger = logging.getLogger("tutoia.v2.turn")
 
 
 def assert_locked_prompt_matches_command(
@@ -210,6 +213,17 @@ def build_and_apply_v2_turn_decision(
             ),
         )
         session.complete(overall_score=overall_score, summary=summary, completed_at=now)
+    logger.info(
+        "Turno V2 evaluado | session_id=%s | turn=%d | q_idx=%d | is_follow_up=%s | model_used=%s | ai_fallback_used=%s | decision=%s | latency_ms=%d",
+        session.id,
+        turn.turn_number,
+        turn.question_index,
+        turn.is_follow_up,
+        turn.evaluation_model_used,
+        turn.ai_fallback_used,
+        "FOLLOW_UP" if needs_follow_up else ("COMPLETED" if session.state == DefenseStateStatus.COMPLETED else "NEXT_QUESTION"),
+        turn.latency_ms,
+    )
     return turn, all_turns
 
 

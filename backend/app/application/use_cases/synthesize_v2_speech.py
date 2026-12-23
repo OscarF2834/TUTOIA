@@ -1,6 +1,7 @@
 """Caso de uso: síntesis de voz restringida a guiones autorizados en TutoIA V2."""
 import asyncio
 from collections.abc import Callable
+import logging
 import time
 
 from app.application.dto.aura_v2_dtos import (
@@ -19,6 +20,7 @@ from app.domain.strategies.aura_v2_script_policy import (
 
 MAX_NORMALIZED_SPEECH_CHARS = 460
 MAX_SYNTHESIZED_AUDIO_BYTES = 2 * 1024 * 1024
+logger = logging.getLogger("tutoia.v2.speech")
 
 
 def _attach_browser_fallback_hint(exc: AiProviderUnavailableError) -> AiProviderUnavailableError:
@@ -99,6 +101,13 @@ class SynthesizeV2SpeechUseCase:
                 },
             )
         latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+        logger.info(
+            "Voz V2 sintetizada | script_id=%s | voice_provider=%s | fallback_reason=%s | latency_ms=%d",
+            script_id.value,
+            synthesized.model_used,
+            synthesized.fallback_reason or "none",
+            latency_ms,
+        )
         return SynthesizeV2SpeechResult(
             script_id=script_id.value,
             audio_bytes=synthesized.audio_bytes,

@@ -1,6 +1,7 @@
 """Caso de uso: crear o recuperar idempotentemente una sesión de sustentación V2."""
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+import logging
 import threading
 import time
 from uuid import UUID, uuid4
@@ -37,6 +38,7 @@ from app.domain.ports.rubric_provider_port import RubricProviderPort
 from app.domain.strategies.aura_v2_defense_policy import V2_MAIN_QUESTION_COUNT, V2_THEMATIC_AXES
 
 V2_EXPERIENCE_VERSION = "v2"
+logger = logging.getLogger("tutoia.v2.session")
 _RESERVATION_WAIT_SECONDS = 5.0
 _RESERVATION_POLL_INTERVAL_SECONDS = 0.02
 
@@ -99,7 +101,13 @@ class CreateV2DefenseSessionUseCase:
         stop_hb, hb_thread = self._start_heartbeat(session.id)
         try:
             prep = self._planner_port.generate_v2_session_plan(
-                DefensePreparationInput(project=project, fdc_type=document.fdc_type, analysis=analysis, jury_strategy=strategy)
+                DefensePreparationInput(
+                    project=project,
+                    fdc_type=document.fdc_type,
+                    analysis=analysis,
+                    jury_strategy=strategy,
+                    session_seed=clean_key or str(session.id),
+                )
             )
             self._assert_valid_v2_plan(prep.questions, prep.model_used)
         except Exception:
@@ -111,6 +119,14 @@ class CreateV2DefenseSessionUseCase:
         session.mark_questions_ready(prep.questions, prep.custom_vocabulary)
         session.ai_fallback_used = prep.model_used.startswith("heuristic")
         session.planning_model_used = prep.model_used
+        logger.info(
+            "Sesión V2 planificada | session_id=%s | jury=%s | planning_model_used=%s | ai_fallback_used=%s | latency_ms=%d",
+            session.id,
+            strategy.profile.value,
+            session.planning_model_used,
+            session.ai_fallback_used,
+            prep.latency_ms,
+        )
         finalized = self._defense_repo.finalize_preparing_session(session)
         if not finalized:
             self._uow.rollback()

@@ -14,7 +14,15 @@ from app.domain.entities.defense_enums import (
 from app.domain.states.defense_state import resolve_defense_state
 
 _QUESTION_CLAUSE_RE = re.compile(r"¿[^?]*\?")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
 _WORD_4_RE = re.compile(r"[a-z0-9]{4,}")
+_TRANSITION_STOPWORDS = frozenset({
+    "como", "para", "sobre", "desde", "entre", "hasta", "donde", "cuando",
+    "cual", "cuales", "quien", "este", "esta", "estos", "estas", "esos",
+    "esas", "pero", "porque", "tambien", "ahora", "luego", "proyecto",
+    "informe", "ustedes", "nuestra", "nuestro", "tienen", "tiene", "hacer",
+    "muy", "bien", "gracias", "claro", "excelente",
+})
 
 
 def _norm_cmp(text: str) -> str:
@@ -23,11 +31,23 @@ def _norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", no_marks)
 
 
+def _content_words(text: str) -> set[str]:
+    return {w for w in _WORD_4_RE.findall(_norm_cmp(text)) if w not in _TRANSITION_STOPWORDS}
+
+
 def _extract_question_core(text: str) -> str:
     matches = _QUESTION_CLAUSE_RE.findall(text)
     if matches:
         return matches[-1].strip()
     return text.strip()
+
+
+def _is_redundant_sentence(sentence: str, q_words: set[str]) -> bool:
+    s_words = _content_words(sentence)
+    if len(s_words) < 4 or not q_words:
+        return False
+    shared = len(s_words & q_words)
+    return shared >= 4 and (shared / min(len(s_words), len(q_words))) >= 0.65
 
 
 def _compose_prompt_with_transition(transition_message: str | None, question_text: str) -> str:
@@ -41,17 +61,26 @@ def _compose_prompt_with_transition(transition_message: str | None, question_tex
     q_core_norm = _norm_cmp(q_core)
     if (q_norm and q_norm in t_norm) or (len(q_core_norm) >= 15 and q_core_norm in t_norm):
         return clean_t
+    q_words = _content_words(q_core)
     t_questions = _QUESTION_CLAUSE_RE.findall(clean_t)
     if t_questions:
-        t_q_words = set(_WORD_4_RE.findall(_norm_cmp(" ".join(t_questions))))
-        q_words = set(_WORD_4_RE.findall(q_core_norm))
+        t_q_words = _content_words(" ".join(t_questions))
         if t_q_words and q_words:
             overlap = len(t_q_words & q_words) / min(len(t_q_words), len(q_words))
             if overlap >= 0.65:
                 return clean_t
-        stripped_t = re.sub(r"\s+", " ", _QUESTION_CLAUSE_RE.sub("", clean_t)).strip(" ,;:-")
-        return f"{stripped_t} {clean_q}".strip() if stripped_t else clean_q
-    return f"{clean_t} {clean_q}"
+        clean_t = re.sub(r"\s+", " ", _QUESTION_CLAUSE_RE.sub("", clean_t)).strip(" ,;:-")
+        if not clean_t:
+            return clean_q
+    # Filtrar oraciones afirmativas de transición que anticipan/parafrasean la pregunta siguiente.
+    kept_sentences = [
+        part.strip()
+        for part in _SENTENCE_SPLIT_RE.split(clean_t)
+        if part.strip() and not _is_redundant_sentence(part, q_words)
+    ]
+    if not kept_sentences:
+        return clean_q
+    return f"{' '.join(kept_sentences)} {clean_q}"
 
 
 @dataclass(frozen=True)

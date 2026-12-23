@@ -12,12 +12,13 @@ from app.domain.strategies.jury_profile_strategy import JuryProfileStrategy
 
 @dataclass(frozen=True)
 class DefensePreparationInput:
-    """Insumos documentales para planificar las 4 preguntas base."""
+    """Insumos documentales para planificar las preguntas base de sustentación."""
 
     project: Project
     fdc_type: FdcType
     analysis: FdcAnalysis
     jury_strategy: JuryProfileStrategy
+    session_seed: str | None = None
 
 
 @dataclass(frozen=True)
