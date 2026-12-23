@@ -1,4 +1,4 @@
-"""Puente bidireccional y recolector de métricas para AURA Live experimental."""
+"""Puente bidireccional y recolector de métricas correlacionadas para AURA Live."""
 from __future__ import annotations
 
 import asyncio
@@ -20,10 +20,17 @@ from app.domain.ports.aura_v2_live_port import (
 
 logger = logging.getLogger("tutoia.v2.live.bridge")
 _INTERRUPTION_DEDUP_SECONDS = 1.5
+_USAGE_KEYS = (
+    "prompt_tokens",
+    "response_tokens",
+    "total_tokens",
+    "cached_tokens",
+    "thoughts_tokens",
+)
 
 
 class AuraV2LiveBridge:
-    """Orquesta el flujo bidireccional WebSocket cliente ↔ proveedor con telemetría segura."""
+    """Orquesta el flujo bidireccional WebSocket cliente ↔ proveedor con telemetría consistente."""
 
     def __init__(
         self,
@@ -38,10 +45,17 @@ class AuraV2LiveBridge:
             academic_session_id=config.academic_session_id,
             context_prep_ms=config.context_prep_ms,
         )
-        self._last_turn_end_mono: float | None = None
+        self._turn_seq = 0
+        self._active_response_turn_id: int | None = None
+        self._turn_anchors_mono: dict[int, float] = {}
+        self._turn_received_ms: dict[int, int] = {}
+        self._turn_played_recorded: set[int] = set()
         self._awaiting_first_audio = False
+        self._aura_turn_has_output = False
         self._last_interruption_mono: float | None = None
         self._last_interruption_source: str | None = None
+        self._last_raw_usage_total: int = 0
+        self._last_raw_usage_snapshot: dict[str, int] = {}
 
     @property
     def metrics(self) -> AuraV2LiveSessionMetrics:
@@ -74,7 +88,7 @@ class AuraV2LiveBridge:
             )
 
             if self._config.kickoff_prompt:
-                self._mark_turn_end()
+                self._begin_response_cycle(count_user_turn=False)
                 await live_session.send_text(self._config.kickoff_prompt)
 
             stop_event = asyncio.Event()
@@ -84,9 +98,7 @@ class AuraV2LiveBridge:
             upstream_task = asyncio.create_task(
                 self._pump_upstream_to_client(websocket, live_session, stop_event)
             )
-            timeout_task = asyncio.create_task(
-                self._enforce_max_duration(stop_event)
-            )
+            timeout_task = asyncio.create_task(self._enforce_max_duration(stop_event))
             try:
                 _done, pending = await asyncio.wait(
                     {client_task, upstream_task, timeout_task},
@@ -97,7 +109,6 @@ class AuraV2LiveBridge:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
-                # Propagar errores no cancelados si ocurrieron en la tarea finalizada.
                 for task in _done:
                     if not task.cancelled():
                         exc = task.exception()
@@ -109,7 +120,8 @@ class AuraV2LiveBridge:
                 logger.info(
                     "AURA Live finalizada | model=%s | voice=%s | academic_session_id=%s | "
                     "context_prep_ms=%s | connection_ms=%s | first_audio_received_ms=%s | "
-                    "first_audio_played_ms=%s | turns=%d | interruptions=%d | total_tokens=%d",
+                    "first_audio_played_ms=%s | user_turns=%d | aura_turns=%d | provider_events=%d | "
+                    "interruptions=%d | usage_mode=%s | total_tokens=%d",
                     self._metrics.model_used,
                     self._metrics.voice_used,
                     self._metrics.academic_session_id or "none",
@@ -117,8 +129,11 @@ class AuraV2LiveBridge:
                     self._metrics.connection_ms,
                     self._metrics.first_audio_received_ms,
                     self._metrics.first_audio_played_ms,
-                    self._metrics.turns_completed,
+                    self._metrics.user_turns_count,
+                    self._metrics.aura_turns_count,
+                    self._metrics.provider_turn_events,
                     self._metrics.interruptions_count,
+                    self._metrics.usage_mode,
                     self._metrics.usage.get("total_tokens", 0),
                 )
 
@@ -127,6 +142,92 @@ class AuraV2LiveBridge:
             await asyncio.wait_for(stop_event.wait(), timeout=float(self._config.max_duration_seconds))
         except asyncio.TimeoutError:
             logger.info("AURA Live alcanzó duración máxima experimental (%ds).", self._config.max_duration_seconds)
+
+    def _begin_response_cycle(self, *, count_user_turn: bool = True) -> int:
+        if count_user_turn:
+            self._metrics.user_turns_count += 1
+        self._turn_seq += 1
+        turn_id = self._turn_seq
+        self._active_response_turn_id = turn_id
+        self._turn_anchors_mono[turn_id] = time.perf_counter()
+        self._awaiting_first_audio = True
+        self._aura_turn_has_output = False
+        if len(self._turn_anchors_mono) > 64:
+            oldest = min(self._turn_anchors_mono)
+            self._turn_anchors_mono.pop(oldest, None)
+            self._turn_received_ms.pop(oldest, None)
+            self._turn_played_recorded.discard(oldest)
+        return turn_id
+
+    def _finalize_aura_turn_if_active(self) -> None:
+        if self._aura_turn_has_output:
+            self._metrics.aura_turns_count += 1
+            self._aura_turn_has_output = False
+
+    def record_usage_report(self, incoming: dict[str, int]) -> bool:
+        """Registra uso distinguiendo último reporte válido y acumulado sin sobrescribir con ceros."""
+        if not incoming:
+            return False
+        has_positive = any(int(incoming.get(k, 0) or 0) > 0 for k in _USAGE_KEYS)
+        if not has_positive:
+            return False
+
+        for key in _USAGE_KEYS:
+            val = incoming.get(key)
+            if isinstance(val, int) and val > 0:
+                self._metrics.last_usage[key] = val
+
+        incoming_total = int(incoming.get("total_tokens") or 0)
+        if incoming_total <= 0:
+            incoming_total = int(incoming.get("prompt_tokens") or 0) + int(incoming.get("response_tokens") or 0)
+
+        prev_snapshot = self._last_raw_usage_snapshot
+        if prev_snapshot and all(incoming.get(k) == prev_snapshot.get(k) for k in _USAGE_KEYS if k in incoming):
+            return False
+
+        if not prev_snapshot:
+            self._metrics.usage_mode = "provider_reported"
+            for key in _USAGE_KEYS:
+                val = int(incoming.get(key, 0) or 0)
+                if val > 0:
+                    self._metrics.usage[key] = val
+        elif incoming_total >= self._last_raw_usage_total and int(incoming.get("prompt_tokens", 0) or 0) >= int(prev_snapshot.get("prompt_tokens", 0) or 0):
+            self._metrics.usage_mode = "cumulative_monotonic"
+            for key in _USAGE_KEYS:
+                val = int(incoming.get(key, 0) or 0)
+                if val > self._metrics.usage[key]:
+                    self._metrics.usage[key] = val
+        else:
+            self._metrics.usage_mode = "per_turn_accumulated"
+            for key in _USAGE_KEYS:
+                if key == "total_tokens":
+                    continue
+                val = int(incoming.get(key, 0) or 0)
+                if val > 0:
+                    self._metrics.usage[key] += val
+            if incoming_total > 0:
+                self._metrics.usage["total_tokens"] += incoming_total
+
+        self._last_raw_usage_total = max(incoming_total, self._last_raw_usage_total if self._metrics.usage_mode == "cumulative_monotonic" else incoming_total)
+        self._last_raw_usage_snapshot = {k: int(incoming[k]) for k in _USAGE_KEYS if k in incoming}
+        return True
+
+    def _record_interruption(self, source: str) -> bool:
+        """Evita contar doble una misma interrupción cuando cliente y VAD del proveedor coinciden."""
+        now = time.perf_counter()
+        if (
+            self._last_interruption_mono is not None
+            and self._last_interruption_source is not None
+            and self._last_interruption_source != source
+            and (now - self._last_interruption_mono) <= _INTERRUPTION_DEDUP_SECONDS
+        ):
+            self._last_interruption_mono = now
+            self._last_interruption_source = source
+            return False
+        self._last_interruption_mono = now
+        self._last_interruption_source = source
+        self._metrics.interruptions_count += 1
+        return True
 
     async def _pump_client_to_upstream(
         self,
@@ -180,12 +281,12 @@ class AuraV2LiveBridge:
         if msg_type == "text_turn":
             text = str(payload.get("text") or "").strip()
             if text:
-                self._mark_turn_end()
+                self._begin_response_cycle(count_user_turn=True)
                 await live_session.send_text(text)
             return False
 
-        if msg_type == "user_turn_end" or msg_type == "audio_stream_end":
-            self._mark_turn_end()
+        if msg_type in ("user_turn_end", "audio_stream_end"):
+            self._begin_response_cycle(count_user_turn=True)
             await live_session.send_audio_stream_end()
             return False
 
@@ -194,14 +295,14 @@ class AuraV2LiveBridge:
             return False
 
         if msg_type == "activity_end":
-            self._mark_turn_end()
+            self._begin_response_cycle(count_user_turn=True)
             await live_session.send_activity_end()
             return False
 
         if msg_type == "interrupt":
             counted = self._record_interruption("client")
-            self._awaiting_first_audio = True
-            self._last_turn_end_mono = time.perf_counter()
+            self._finalize_aura_turn_if_active()
+            self._begin_response_cycle(count_user_turn=False)
             logger.info(
                 "AURA Live interrupción cliente | counted=%s | count=%d",
                 counted,
@@ -212,46 +313,38 @@ class AuraV2LiveBridge:
             return False
 
         if msg_type == "playback_started":
-            played_ms = payload.get("latency_ms")
-            if isinstance(played_ms, (int, float)) and played_ms >= 0:
-                self._metrics.first_audio_played_ms = int(played_ms)
-            elif self._last_turn_end_mono is not None:
-                self._metrics.first_audio_played_ms = max(
-                    0, int((time.perf_counter() - self._last_turn_end_mono) * 1000)
-                )
-            logger.info(
-                "AURA Live primer audio reproducido | first_audio_played_ms=%s",
-                self._metrics.first_audio_played_ms,
+            raw_turn_id = payload.get("turn_id")
+            play_delay_ms = payload.get("play_delay_ms")
+            resolved_turn_id = (
+                int(raw_turn_id)
+                if isinstance(raw_turn_id, (int, float))
+                else self._active_response_turn_id
             )
-            await websocket.send_json({"type": "metrics", "metrics": self._metrics.to_dict()})
+            if resolved_turn_id is not None and resolved_turn_id not in self._turn_played_recorded:
+                received_ms = self._turn_received_ms.get(resolved_turn_id)
+                played_ms: int | None = None
+                if received_ms is not None and isinstance(play_delay_ms, (int, float)) and play_delay_ms >= 0:
+                    played_ms = received_ms + int(play_delay_ms)
+                else:
+                    raw_lat = payload.get("latency_ms")
+                    if isinstance(raw_lat, (int, float)) and raw_lat >= 0:
+                        played_ms = max(received_ms or 0, int(raw_lat))
+                if played_ms is not None:
+                    self._turn_played_recorded.add(resolved_turn_id)
+                    self._metrics.first_audio_played_ms = played_ms
+                    self._metrics.first_audio_played_samples_ms.append(played_ms)
+                    logger.info(
+                        "AURA Live primer audio reproducido | turn_id=%d | first_audio_played_ms=%d",
+                        resolved_turn_id,
+                        played_ms,
+                    )
+                    await websocket.send_json({"type": "metrics", "metrics": self._metrics.to_dict()})
             return False
 
         if msg_type == "stop":
             return True
 
         return False
-
-    def _record_interruption(self, source: str) -> bool:
-        """Evita contar doble una misma interrupción cuando cliente y VAD del proveedor coinciden."""
-        now = time.perf_counter()
-        if (
-            self._last_interruption_mono is not None
-            and self._last_interruption_source is not None
-            and self._last_interruption_source != source
-            and (now - self._last_interruption_mono) <= _INTERRUPTION_DEDUP_SECONDS
-        ):
-            self._last_interruption_mono = now
-            self._last_interruption_source = source
-            return False
-        self._last_interruption_mono = now
-        self._last_interruption_source = source
-        self._metrics.interruptions_count += 1
-        return True
-
-    def _mark_turn_end(self) -> None:
-        self._last_turn_end_mono = time.perf_counter()
-        self._awaiting_first_audio = True
-        logger.debug("AURA Live fin de intervención registrado")
 
     async def _pump_upstream_to_client(
         self,
@@ -263,52 +356,63 @@ class AuraV2LiveBridge:
             if stop_event.is_set():
                 return
             if evt.type == "audio" and evt.audio_bytes:
+                self._aura_turn_has_output = True
+                turn_id = self._active_response_turn_id
                 if self._awaiting_first_audio:
-                    if self._last_turn_end_mono is not None:
-                        self._metrics.first_audio_received_ms = max(
-                            0, int((time.perf_counter() - self._last_turn_end_mono) * 1000)
+                    if turn_id is None:
+                        turn_id = self._begin_response_cycle(count_user_turn=False)
+                    anchor = self._turn_anchors_mono.get(turn_id)
+                    if anchor is not None:
+                        received_ms = max(0, int((time.perf_counter() - anchor) * 1000))
+                        self._metrics.first_audio_received_ms = received_ms
+                        self._turn_received_ms[turn_id] = received_ms
+                        self._metrics.first_audio_received_samples_ms.append(received_ms)
+                        logger.info(
+                            "AURA Live primer audio recibido | turn_id=%d | first_audio_received_ms=%d",
+                            turn_id,
+                            received_ms,
                         )
                     self._awaiting_first_audio = False
-                    logger.info(
-                        "AURA Live primer audio recibido | first_audio_received_ms=%s",
-                        self._metrics.first_audio_received_ms,
-                    )
                     await websocket.send_json({"type": "metrics", "metrics": self._metrics.to_dict()})
                 await websocket.send_json(
                     {
                         "type": "audio_chunk",
                         "data": base64.b64encode(evt.audio_bytes).decode("ascii"),
                         "sample_rate": evt.sample_rate,
+                        "turn_id": turn_id,
                     }
                 )
                 continue
 
             if evt.type == "input_transcript" and evt.text:
                 if evt.is_final and not self._awaiting_first_audio:
-                    self._mark_turn_end()
+                    self._begin_response_cycle(count_user_turn=True)
                 await websocket.send_json(
                     {
                         "type": "input_transcript",
                         "text": evt.text,
                         "is_final": evt.is_final,
+                        "mode": evt.transcript_mode or ("final" if evt.is_final else "delta"),
                     }
                 )
                 continue
 
             if evt.type == "output_transcript" and evt.text:
+                self._aura_turn_has_output = True
                 await websocket.send_json(
                     {
                         "type": "output_transcript",
                         "text": evt.text,
                         "is_final": evt.is_final,
+                        "mode": evt.transcript_mode or "delta",
                     }
                 )
                 continue
 
             if evt.type == "interrupted":
                 counted = self._record_interruption("provider")
-                self._awaiting_first_audio = True
-                self._last_turn_end_mono = time.perf_counter()
+                self._finalize_aura_turn_if_active()
+                self._begin_response_cycle(count_user_turn=False)
                 logger.info(
                     "AURA Live interrupción proveedor | counted=%s | count=%d",
                     counted,
@@ -322,8 +426,19 @@ class AuraV2LiveBridge:
                 )
                 continue
 
+            if evt.type in ("generation_complete", "provider_idle"):
+                self._metrics.provider_turn_events += 1
+                await websocket.send_json(
+                    {
+                        "type": "metrics",
+                        "metrics": self._metrics.to_dict(),
+                    }
+                )
+                continue
+
             if evt.type == "turn_complete":
-                self._metrics.turns_completed += 1
+                self._metrics.provider_turn_events += 1
+                self._finalize_aura_turn_if_active()
                 self._awaiting_first_audio = True
                 await websocket.send_json(
                     {
@@ -334,13 +449,13 @@ class AuraV2LiveBridge:
                 continue
 
             if evt.type == "usage" and evt.usage:
-                self._metrics.usage.update(evt.usage)
-                await websocket.send_json(
-                    {
-                        "type": "metrics",
-                        "metrics": self._metrics.to_dict(),
-                    }
-                )
+                if self.record_usage_report(evt.usage):
+                    await websocket.send_json(
+                        {
+                            "type": "metrics",
+                            "metrics": self._metrics.to_dict(),
+                        }
+                    )
                 continue
 
             if evt.type == "error":

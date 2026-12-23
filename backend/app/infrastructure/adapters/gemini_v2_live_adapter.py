@@ -31,20 +31,31 @@ def _is_empty_leading_pcm(chunk: bytes) -> bool:
 
 
 def _extract_usage_dict(usage_meta: Any) -> dict[str, int] | None:
+    """Extrae únicamente campos válidos y no nulos; ignora reportes completamente en cero."""
     if usage_meta is None:
         return None
-    prompt_t = int(getattr(usage_meta, "prompt_token_count", 0) or 0)
-    resp_t = int(getattr(usage_meta, "response_token_count", 0) or 0)
-    total_t = int(getattr(usage_meta, "total_token_count", 0) or (prompt_t + resp_t))
-    cached_t = int(getattr(usage_meta, "cached_content_token_count", 0) or 0)
-    thoughts_t = int(getattr(usage_meta, "thoughts_token_count", 0) or 0)
-    return {
-        "prompt_tokens": prompt_t,
-        "response_tokens": resp_t,
-        "total_tokens": total_t,
-        "cached_tokens": cached_t,
-        "thoughts_tokens": thoughts_t,
+    mapping = {
+        "prompt_tokens": getattr(usage_meta, "prompt_token_count", None),
+        "response_tokens": getattr(usage_meta, "response_token_count", None),
+        "total_tokens": getattr(usage_meta, "total_token_count", None),
+        "cached_tokens": getattr(usage_meta, "cached_content_token_count", None),
+        "thoughts_tokens": getattr(usage_meta, "thoughts_token_count", None),
     }
+    parsed: dict[str, int] = {}
+    for key, raw_val in mapping.items():
+        if raw_val is not None:
+            val = int(raw_val)
+            if val >= 0:
+                parsed[key] = val
+    if not parsed:
+        return None
+    if parsed.get("total_tokens", 0) == 0:
+        computed = parsed.get("prompt_tokens", 0) + parsed.get("response_tokens", 0)
+        if computed > 0:
+            parsed["total_tokens"] = computed
+    if not any(v > 0 for v in parsed.values()):
+        return None
+    return parsed
 
 
 def _pcm_rms(pcm_16k: bytes) -> float:
@@ -156,24 +167,31 @@ class GeminiV2LiveSession:
                         type="input_transcript",
                         text=interim_in.text,
                         is_final=False,
+                        transcript_mode="revision",
                         model_used=self._model_used,
                     )
 
                 final_in = getattr(sc, "input_transcription", None)
                 if final_in and getattr(final_in, "text", None):
+                    finished_flag = getattr(final_in, "finished", None)
+                    is_final_in = bool(finished_flag) if finished_flag is not None else False
                     yield LiveServerEvent(
                         type="input_transcript",
                         text=final_in.text,
-                        is_final=True,
+                        is_final=is_final_in,
+                        transcript_mode="final" if is_final_in else "delta",
                         model_used=self._model_used,
                     )
 
                 out_tr = getattr(sc, "output_transcription", None)
                 if out_tr and getattr(out_tr, "text", None):
+                    finished_out = getattr(out_tr, "finished", None)
+                    is_final_out = bool(finished_out) or bool(getattr(sc, "turn_complete", False))
                     yield LiveServerEvent(
                         type="output_transcript",
                         text=out_tr.text,
-                        is_final=bool(getattr(sc, "turn_complete", False)),
+                        is_final=is_final_out,
+                        transcript_mode="delta",
                         model_used=self._model_used,
                     )
 
@@ -194,11 +212,18 @@ class GeminiV2LiveSession:
                                 model_used=self._model_used,
                             )
 
-                interaction_status = getattr(sc, "interaction_status", None)
-                is_idle = str(interaction_status).upper().endswith("IDLE") if interaction_status else False
-                if getattr(sc, "turn_complete", False) or getattr(sc, "generation_complete", False) or is_idle:
+                if getattr(sc, "generation_complete", False):
+                    yield LiveServerEvent(type="generation_complete", model_used=self._model_used)
+
+                if getattr(sc, "turn_complete", False):
                     self._first_audio_seen = False
                     yield LiveServerEvent(type="turn_complete", model_used=self._model_used)
+                else:
+                    interaction_status = getattr(sc, "interaction_status", None)
+                    is_idle = str(interaction_status).upper().endswith("IDLE") if interaction_status else False
+                    if is_idle:
+                        self._first_audio_seen = False
+                        yield LiveServerEvent(type="provider_idle", model_used=self._model_used)
 
             if not had_message:
                 return
@@ -386,6 +411,7 @@ class MockV2LiveSession:
                     type="input_transcript",
                     text=user_text,
                     is_final=True,
+                    transcript_mode="final",
                     model_used=self._model_used,
                 )
             )
@@ -403,6 +429,7 @@ class MockV2LiveSession:
                         type="output_transcript",
                         text=reply_text,
                         is_final=False,
+                        transcript_mode="delta",
                         model_used=self._model_used,
                     )
                 )

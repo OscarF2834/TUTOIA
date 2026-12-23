@@ -3,6 +3,7 @@ import type {
   AuraV2LiveBackendStatus,
   AuraV2LiveMetrics,
 } from "@/domain/models/auraV2Live";
+import type { LiveTranscriptMode } from "@/domain/rules/auraV2LiveTranscript";
 import { httpRequest } from "@/infrastructure/api/httpClient";
 
 interface BackendLiveContextRaw {
@@ -33,6 +34,21 @@ interface BackendLiveStatusRaw {
   api_key_configured: boolean;
 }
 
+interface BackendLatencyStatsRaw {
+  count?: number;
+  avg_ms?: number | null;
+  p50_ms?: number | null;
+  p95_ms?: number | null;
+}
+
+interface BackendUsageRaw {
+  prompt_tokens?: number;
+  response_tokens?: number;
+  total_tokens?: number;
+  cached_tokens?: number;
+  thoughts_tokens?: number;
+}
+
 interface BackendMetricsRaw {
   model_used?: string;
   voice_used?: string;
@@ -41,22 +57,23 @@ interface BackendMetricsRaw {
   connection_ms?: number | null;
   first_audio_received_ms?: number | null;
   first_audio_played_ms?: number | null;
+  received_latency_stats?: BackendLatencyStatsRaw;
+  played_latency_stats?: BackendLatencyStatsRaw;
+  user_turns_count?: number;
+  aura_turns_count?: number;
+  provider_turn_events?: number;
   turns_completed?: number;
   interruptions_count?: number;
-  usage?: {
-    prompt_tokens?: number;
-    response_tokens?: number;
-    total_tokens?: number;
-    cached_tokens?: number;
-    thoughts_tokens?: number;
-  };
+  usage_mode?: string;
+  last_usage?: BackendUsageRaw;
+  usage?: BackendUsageRaw;
 }
 
 export interface LiveWsClientCallbacks {
   onReady: (modelUsed: string, voiceUsed: string, metrics: AuraV2LiveMetrics) => void;
-  onAudioChunk: (base64Pcm: string, sampleRate: number) => void;
-  onInputTranscript: (text: string, isFinal: boolean) => void;
-  onOutputTranscript: (text: string, isFinal: boolean) => void;
+  onAudioChunk: (base64Pcm: string, sampleRate: number, turnId: number | null) => void;
+  onInputTranscript: (text: string, isFinal: boolean, mode: LiveTranscriptMode) => void;
+  onOutputTranscript: (text: string, isFinal: boolean, mode: LiveTranscriptMode) => void;
   onInterrupted: (metrics: AuraV2LiveMetrics) => void;
   onTurnComplete: (metrics: AuraV2LiveMetrics) => void;
   onMetrics: (metrics: AuraV2LiveMetrics) => void;
@@ -64,7 +81,27 @@ export interface LiveWsClientCallbacks {
   onClose: (reason: string) => void;
 }
 
+function mapUsage(raw?: BackendUsageRaw) {
+  return {
+    promptTokens: raw?.prompt_tokens ?? 0,
+    responseTokens: raw?.response_tokens ?? 0,
+    totalTokens: raw?.total_tokens ?? 0,
+    cachedTokens: raw?.cached_tokens ?? 0,
+    thoughtsTokens: raw?.thoughts_tokens ?? 0,
+  };
+}
+
+function mapLatencyStats(raw?: BackendLatencyStatsRaw) {
+  return {
+    count: raw?.count ?? 0,
+    avgMs: raw?.avg_ms ?? null,
+    p50Ms: raw?.p50_ms ?? null,
+    p95Ms: raw?.p95_ms ?? null,
+  };
+}
+
 export function mapLiveMetrics(raw?: BackendMetricsRaw | null): AuraV2LiveMetrics {
+  const auraTurns = raw?.aura_turns_count ?? raw?.turns_completed ?? 0;
   return {
     modelUsed: raw?.model_used ?? "",
     voiceUsed: raw?.voice_used ?? "",
@@ -73,15 +110,16 @@ export function mapLiveMetrics(raw?: BackendMetricsRaw | null): AuraV2LiveMetric
     connectionMs: raw?.connection_ms ?? null,
     firstAudioReceivedMs: raw?.first_audio_received_ms ?? null,
     firstAudioPlayedMs: raw?.first_audio_played_ms ?? null,
-    turnsCompleted: raw?.turns_completed ?? 0,
+    receivedLatencyStats: mapLatencyStats(raw?.received_latency_stats),
+    playedLatencyStats: mapLatencyStats(raw?.played_latency_stats),
+    userTurnsCount: raw?.user_turns_count ?? 0,
+    auraTurnsCount: auraTurns,
+    providerTurnEvents: raw?.provider_turn_events ?? 0,
+    turnsCompleted: auraTurns,
     interruptionsCount: raw?.interruptions_count ?? 0,
-    usage: {
-      promptTokens: raw?.usage?.prompt_tokens ?? 0,
-      responseTokens: raw?.usage?.response_tokens ?? 0,
-      totalTokens: raw?.usage?.total_tokens ?? 0,
-      cachedTokens: raw?.usage?.cached_tokens ?? 0,
-      thoughtsTokens: raw?.usage?.thoughts_tokens ?? 0,
-    },
+    usageMode: raw?.usage_mode ?? "unknown",
+    lastUsage: mapUsage(raw?.last_usage),
+    usage: mapUsage(raw?.usage),
   };
 }
 
@@ -173,14 +211,18 @@ export class AuraV2LiveWsClient {
           mapLiveMetrics(msg.metrics as BackendMetricsRaw),
         );
       } else if (msgType === "audio_chunk") {
+        const rawTurn = msg.turn_id;
         this.callbacks.onAudioChunk(
           String(msg.data || ""),
           Number(msg.sample_rate || 24000),
+          typeof rawTurn === "number" ? rawTurn : null,
         );
       } else if (msgType === "input_transcript") {
-        this.callbacks.onInputTranscript(String(msg.text || ""), Boolean(msg.is_final));
+        const mode = (msg.mode as LiveTranscriptMode | undefined) ?? (msg.is_final ? "final" : "delta");
+        this.callbacks.onInputTranscript(String(msg.text || ""), Boolean(msg.is_final), mode);
       } else if (msgType === "output_transcript") {
-        this.callbacks.onOutputTranscript(String(msg.text || ""), Boolean(msg.is_final));
+        const mode = (msg.mode as LiveTranscriptMode | undefined) ?? "delta";
+        this.callbacks.onOutputTranscript(String(msg.text || ""), Boolean(msg.is_final), mode);
       } else if (msgType === "interrupted") {
         this.callbacks.onInterrupted(mapLiveMetrics(msg.metrics as BackendMetricsRaw));
       } else if (msgType === "turn_complete") {
@@ -235,12 +277,18 @@ export class AuraV2LiveWsClient {
     }
   }
 
-  sendPlaybackStarted(latencyMs: number | null): void {
+  sendPlaybackStarted(
+    turnId: number | null,
+    playDelayMs: number | null,
+    fallbackLatencyMs: number | null = null,
+  ): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
         JSON.stringify({
           type: "playback_started",
-          latency_ms: latencyMs,
+          turn_id: turnId,
+          play_delay_ms: playDelayMs,
+          latency_ms: fallbackLatencyMs,
         }),
       );
     }

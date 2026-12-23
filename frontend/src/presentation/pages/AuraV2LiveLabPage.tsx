@@ -214,8 +214,13 @@ export default function AuraV2LiveLabPage({
                       }`}
                     >
                       <div className="mb-0.5 flex items-center justify-between text-[10px] text-slate-400">
-                        <span className="font-semibold uppercase">
-                          {item.speaker === "aura" ? "AURA" : "Sustentante"}
+                        <span className="flex items-center gap-1.5 font-semibold uppercase">
+                          <span>{item.speaker === "aura" ? "AURA" : "Sustentante"}</span>
+                          {item.interrupted ? (
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-medium lowercase text-amber-200">
+                              interrumpida
+                            </span>
+                          ) : null}
                         </span>
                         <span>{item.timestamp}</span>
                       </div>
@@ -292,7 +297,7 @@ export default function AuraV2LiveLabPage({
 
               <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-300">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Consumo reportado (tokens):</span>
+                  <span className="text-slate-400">Consumo acumulado (tokens):</span>
                   <span className="font-mono text-slate-100">
                     {lab.metrics.usage.totalTokens} total
                   </span>
@@ -300,8 +305,36 @@ export default function AuraV2LiveLabPage({
                 <div className="mt-1 flex justify-between text-[10px] text-slate-400">
                   <span>Entrada: {lab.metrics.usage.promptTokens}</span>
                   <span>Salida: {lab.metrics.usage.responseTokens}</span>
-                  <span>Turnos: {lab.metrics.turnsCompleted}</span>
+                  <span>Último: {lab.metrics.lastUsage.totalTokens}</span>
                 </div>
+                <div className="mt-1.5 flex justify-between border-t border-slate-800/80 pt-1 text-[10px] text-slate-400">
+                  <span>Estudiante: {lab.metrics.userTurnsCount}</span>
+                  <span>AURA: {lab.metrics.auraTurnsCount}</span>
+                  <span>Señales prov.: {lab.metrics.providerTurnEvents}</span>
+                </div>
+                {lab.metrics.receivedLatencyStats.avgMs !== null ||
+                lab.metrics.playedLatencyStats.avgMs !== null ? (
+                  <div className="mt-1 flex justify-between border-t border-slate-800/80 pt-1 text-[10px] text-slate-400">
+                    <span>
+                      Recib. prom:{" "}
+                      {lab.metrics.receivedLatencyStats.avgMs !== null
+                        ? `${lab.metrics.receivedLatencyStats.avgMs} ms`
+                        : "—"}
+                      {lab.metrics.receivedLatencyStats.p95Ms !== null
+                        ? ` (p95 ${lab.metrics.receivedLatencyStats.p95Ms})`
+                        : ""}
+                    </span>
+                    <span>
+                      Reprod. prom:{" "}
+                      {lab.metrics.playedLatencyStats.avgMs !== null
+                        ? `${lab.metrics.playedLatencyStats.avgMs} ms`
+                        : "—"}
+                      {lab.metrics.playedLatencyStats.p95Ms !== null
+                        ? ` (p95 ${lab.metrics.playedLatencyStats.p95Ms})`
+                        : ""}
+                    </span>
+                  </div>
+                ) : null}
                 {lab.metrics.contextPrepMs !== null ? (
                   <div className="mt-1 flex justify-between border-t border-slate-800/80 pt-1 text-[10px] text-slate-400">
                     <span>Prep. contexto académico:</span>

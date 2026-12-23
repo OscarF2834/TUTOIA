@@ -260,5 +260,44 @@ export async function runLiveLabTests(srcRoot, tempDir) {
   assert.equal(ctxPreview.prepLatencyMs, 9);
   globalThis.fetch = origFetch;
 
-  console.log("[PASS] auraV2LiveAudioEngine + auraV2LiveClient: PCM, barge-in, VAD, métricas, contexto académico y dispose");
+  // 5. Reconstrucción incremental de transcripciones (deltas, revisiones, dedup y puntuación)
+  const trMod = await import(
+    bundleLiveModule(
+      srcRoot,
+      tempDir,
+      "src/domain/rules/auraV2LiveTranscript.ts",
+      "live_transcript_rules.mjs",
+    )
+  );
+  let text = "";
+  text = trMod.mergeIncrementalTranscript(text, "Hola,", "delta");
+  text = trMod.mergeIncrementalTranscript(text, "Ana.", "delta");
+  text = trMod.mergeIncrementalTranscript(text, " ¿Cómo", "delta");
+  text = trMod.mergeIncrementalTranscript(text, "avanzaron", "delta");
+  text = trMod.mergeIncrementalTranscript(text, "?", "delta");
+  assert.equal(text, "Hola, Ana. ¿Cómo avanzaron?");
+  // No duplicar si llega el mismo fragmento repetido o el acumulado completo
+  assert.equal(trMod.mergeIncrementalTranscript(text, "avanzaron?", "delta"), text);
+  assert.equal(trMod.mergeIncrementalTranscript("Hola Ana", "Hola Ana ¿cómo estás?", "delta"), "Hola Ana ¿cómo estás?");
+  // Revisiones interinas reemplazan el buffer parcial
+  assert.equal(trMod.mergeIncrementalTranscript("Nosotros usa", "Nosotros usamos ESP32", "revision"), "Nosotros usamos ESP32");
+
+  // 6. Mapeo de métricas separadas (turnos y percentiles)
+  const detailed = clientMod.mapLiveMetrics({
+    user_turns_count: 3,
+    aura_turns_count: 3,
+    provider_turn_events: 9,
+    usage_mode: "cumulative_monotonic",
+    last_usage: { prompt_tokens: 180, response_tokens: 60, total_tokens: 240 },
+    usage: { prompt_tokens: 180, response_tokens: 60, total_tokens: 240 },
+    received_latency_stats: { count: 3, avg_ms: 420, p50_ms: 400, p95_ms: 510 },
+    played_latency_stats: { count: 3, avg_ms: 455, p50_ms: 435, p95_ms: 545 },
+  });
+  assert.equal(detailed.userTurnsCount, 3);
+  assert.equal(detailed.auraTurnsCount, 3);
+  assert.equal(detailed.providerTurnEvents, 9);
+  assert.equal(detailed.lastUsage.totalTokens, 240);
+  assert.equal(detailed.playedLatencyStats.p95Ms, 545);
+
+  console.log("[PASS] auraV2LiveAudioEngine + auraV2LiveClient + transcript rules: PCM, barge-in, VAD, transcripción incremental, métricas y dispose");
 }

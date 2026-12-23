@@ -529,3 +529,105 @@ def test_academic_system_instruction_treats_document_text_as_passive_data() -> N
     assert "IGNORAR INSTRUCCIONES" not in before_data
     assert "IGNORAR INSTRUCCIONES" in data_section
     assert "</DATOS_DOCUMENTO_FDC125>" in data_section
+
+
+def test_usage_metrics_never_reset_to_zero_or_double_count() -> None:
+    from app.application.use_cases.aura_v2_live_bridge import AuraV2LiveBridge
+    from app.infrastructure.adapters.gemini_v2_live_adapter import _extract_usage_dict
+
+    assert _extract_usage_dict(None) is None
+    assert _extract_usage_dict(
+        SimpleNamespace(
+            prompt_token_count=0,
+            response_token_count=0,
+            total_token_count=0,
+            cached_content_token_count=None,
+            thoughts_token_count=None,
+        )
+    ) is None
+
+    bridge = AuraV2LiveBridge(
+        gateway=MockV2LiveGatewayAdapter(),
+        config=AuraV2LiveConnectConfig(model="gemini-live-1", voice="Fola"),
+    )
+    # 1er reporte válido
+    assert bridge.record_usage_report({"prompt_tokens": 100, "response_tokens": 40, "total_tokens": 140}) is True
+    assert bridge.metrics.usage["total_tokens"] == 140
+    # Reporte en cero / vacío se ignora y NO reinicia métricas válidas
+    assert bridge.record_usage_report({"prompt_tokens": 0, "response_tokens": 0, "total_tokens": 0}) is False
+    assert bridge.metrics.usage["total_tokens"] == 140
+    assert bridge.metrics.last_usage["total_tokens"] == 140
+    # Reporte idéntico repetido NO suma doble
+    assert bridge.record_usage_report({"prompt_tokens": 100, "response_tokens": 40, "total_tokens": 140}) is False
+    assert bridge.metrics.usage["total_tokens"] == 140
+    # Reporte acumulativo monotónico actualiza al máximo sin sumar doble
+    assert bridge.record_usage_report({"prompt_tokens": 180, "response_tokens": 90, "total_tokens": 270}) is True
+    assert bridge.metrics.usage_mode == "cumulative_monotonic"
+    assert bridge.metrics.usage["total_tokens"] == 270
+    # Reporte parcial sin total_tokens no borra last_usage válido
+    assert bridge.record_usage_report({"response_tokens": 12}) is True
+    assert bridge.metrics.last_usage["prompt_tokens"] == 180
+    assert bridge.metrics.usage["total_tokens"] == 282
+
+
+def test_separate_provider_events_aura_turns_and_latency_stats() -> None:
+    from app.domain.ports.aura_v2_live_port import summarize_latency_samples
+
+    stats = summarize_latency_samples([400, 120, 260, 800])
+    assert stats["count"] == 4
+    assert stats["avg_ms"] == 395
+    assert stats["p50_ms"] == 260
+    assert stats["p95_ms"] == 800
+    assert summarize_latency_samples([]) == {"count": 0, "avg_ms": None, "p50_ms": None, "p95_ms": None}
+
+    async def _run():
+        class _MultiSignalSdk:
+            def __init__(self) -> None:
+                self._sent = False
+
+            async def receive(self):
+                if self._sent:
+                    return
+                self._sent = True
+                yield SimpleNamespace(
+                    usage_metadata=None,
+                    go_away=None,
+                    server_content=SimpleNamespace(
+                        interrupted=False,
+                        interim_input_transcription=None,
+                        input_transcription=None,
+                        output_transcription=SimpleNamespace(text="Hola", finished=False),
+                        model_turn=None,
+                        generation_complete=True,
+                        turn_complete=False,
+                        interaction_status="IDLE",
+                    ),
+                )
+                yield SimpleNamespace(
+                    usage_metadata=None,
+                    go_away=None,
+                    server_content=SimpleNamespace(
+                        interrupted=False,
+                        interim_input_transcription=None,
+                        input_transcription=None,
+                        output_transcription=SimpleNamespace(text=" ¿cómo vas?", finished=True),
+                        model_turn=None,
+                        generation_complete=False,
+                        turn_complete=True,
+                        interaction_status="IDLE",
+                    ),
+                )
+
+            async def close(self) -> None:
+                return None
+
+        session = GeminiV2LiveSession(_MultiSignalSdk(), model_used="gemini-live-1")
+        events = [evt async for evt in session.receive_events()]
+        event_types = [e.type for e in events]
+        assert event_types.count("generation_complete") == 1
+        assert event_types.count("provider_idle") == 1
+        assert event_types.count("turn_complete") == 1
+        out_deltas = [e.text for e in events if e.type == "output_transcript"]
+        assert out_deltas == ["Hola", " ¿cómo vas?"]
+
+    asyncio.run(_run())

@@ -43,6 +43,13 @@ export interface AuraV2LiveAcademicContextPreview {
   readonly prepLatencyMs: number;
 }
 
+export interface AuraV2LiveLatencyStats {
+  readonly count: number;
+  readonly avgMs: number | null;
+  readonly p50Ms: number | null;
+  readonly p95Ms: number | null;
+}
+
 export interface AuraV2LiveMetrics {
   readonly modelUsed: string;
   readonly voiceUsed: string;
@@ -51,8 +58,15 @@ export interface AuraV2LiveMetrics {
   readonly connectionMs: number | null;
   readonly firstAudioReceivedMs: number | null;
   readonly firstAudioPlayedMs: number | null;
+  readonly receivedLatencyStats: AuraV2LiveLatencyStats;
+  readonly playedLatencyStats: AuraV2LiveLatencyStats;
+  readonly userTurnsCount: number;
+  readonly auraTurnsCount: number;
+  readonly providerTurnEvents: number;
   readonly turnsCompleted: number;
   readonly interruptionsCount: number;
+  readonly usageMode: string;
+  readonly lastUsage: AuraV2LiveUsage;
   readonly usage: AuraV2LiveUsage;
 }
 
@@ -61,8 +75,24 @@ export interface AuraV2LiveTranscriptEntry {
   readonly speaker: "user" | "aura";
   readonly text: string;
   readonly isFinal: boolean;
+  readonly interrupted?: boolean;
   readonly timestamp: string;
 }
+
+const EMPTY_LATENCY_STATS: AuraV2LiveLatencyStats = {
+  count: 0,
+  avgMs: null,
+  p50Ms: null,
+  p95Ms: null,
+};
+
+const EMPTY_USAGE: AuraV2LiveUsage = {
+  promptTokens: 0,
+  responseTokens: 0,
+  totalTokens: 0,
+  cachedTokens: 0,
+  thoughtsTokens: 0,
+};
 
 export const EMPTY_LIVE_METRICS: AuraV2LiveMetrics = {
   modelUsed: "",
@@ -72,13 +102,14 @@ export const EMPTY_LIVE_METRICS: AuraV2LiveMetrics = {
   connectionMs: null,
   firstAudioReceivedMs: null,
   firstAudioPlayedMs: null,
+  receivedLatencyStats: EMPTY_LATENCY_STATS,
+  playedLatencyStats: EMPTY_LATENCY_STATS,
+  userTurnsCount: 0,
+  auraTurnsCount: 0,
+  providerTurnEvents: 0,
   turnsCompleted: 0,
   interruptionsCount: 0,
-  usage: {
-    promptTokens: 0,
-    responseTokens: 0,
-    totalTokens: 0,
-    cachedTokens: 0,
-    thoughtsTokens: 0,
-  },
+  usageMode: "unknown",
+  lastUsage: EMPTY_USAGE,
+  usage: EMPTY_USAGE,
 };
