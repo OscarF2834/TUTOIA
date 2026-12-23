@@ -71,6 +71,7 @@ class AuraV2LiveBridge:
         self._last_intent_dedup: tuple[str, str, float] | None = None
         self._last_raw_usage_total: int = 0
         self._last_raw_usage_snapshot: dict[str, int] = {}
+        self._pending_input_transcript: str = ""
 
     @property
     def metrics(self) -> AuraV2LiveSessionMetrics:
@@ -97,6 +98,7 @@ class AuraV2LiveBridge:
                     "model_used": self._metrics.model_used,
                     "voice_used": self._metrics.voice_used,
                     "language": self._config.language,
+                    "silence_duration_ms": self._config.silence_duration_ms,
                     "stage": self._current_stage or None,
                     "academic_session_id": self._metrics.academic_session_id,
                     "metrics": self._metrics.to_dict(),
@@ -316,7 +318,14 @@ class AuraV2LiveBridge:
             await self._handle_update_stage(payload, live_session, websocket)
             return False
 
-        if msg_type in ("user_turn_end", "audio_stream_end"):
+        if msg_type == "user_turn_end":
+            # No cerrar el stream de audio durante pausas naturales: dejar que el VAD nativo
+            # con silence_duration_ms configurado decida el fin real de la intervención.
+            if not self._awaiting_first_audio:
+                self._begin_response_cycle(count_user_turn=True)
+            return False
+
+        if msg_type == "audio_stream_end":
             self._begin_response_cycle(count_user_turn=True)
             await live_session.send_audio_stream_end()
             return False
@@ -373,6 +382,9 @@ class AuraV2LiveBridge:
             return False
 
         if msg_type == "stop":
+            if self._pending_input_transcript:
+                await self._emit_user_intent_if_matched(websocket, self._pending_input_transcript)
+                self._pending_input_transcript = ""
             return True
 
         return False
@@ -468,6 +480,29 @@ class AuraV2LiveBridge:
             self._begin_response_cycle(count_user_turn=False)
             await live_session.send_text(kickoff_prompt)
 
+    @staticmethod
+    def _merge_input_buffer(existing: str, incoming: str, mode: str) -> str:
+        clean_in = incoming.strip()
+        if not clean_in:
+            return existing
+        if mode == "revision":
+            return clean_in
+        clean_prev = existing.strip()
+        if not clean_prev:
+            return clean_in
+        if clean_in == clean_prev or clean_prev.endswith(clean_in):
+            return clean_prev
+        if clean_in.startswith(clean_prev):
+            return clean_in
+        return f"{clean_prev} {clean_in}"
+
+    async def _flush_pending_input_intent(self, websocket: WebSocket) -> None:
+        if not self._pending_input_transcript:
+            return
+        buffered = self._pending_input_transcript
+        self._pending_input_transcript = ""
+        await self._emit_user_intent_if_matched(websocket, buffered)
+
     async def _emit_user_intent_if_matched(self, websocket: WebSocket, transcript: str) -> None:
         if not self._current_stage:
             return
@@ -508,6 +543,7 @@ class AuraV2LiveBridge:
             if stop_event.is_set():
                 return
             if evt.type == "audio" and evt.audio_bytes:
+                await self._flush_pending_input_intent(websocket)
                 self._aura_turn_has_output = True
                 turn_id = self._active_response_turn_id
                 if self._awaiting_first_audio:
@@ -536,22 +572,39 @@ class AuraV2LiveBridge:
                 )
                 continue
 
-            if evt.type == "input_transcript" and evt.text:
-                if evt.is_final and not self._awaiting_first_audio:
-                    self._begin_response_cycle(count_user_turn=True)
-                await websocket.send_json(
-                    {
-                        "type": "input_transcript",
-                        "text": evt.text,
-                        "is_final": evt.is_final,
-                        "mode": evt.transcript_mode or ("final" if evt.is_final else "delta"),
-                    }
-                )
+            if evt.type == "input_transcript":
+                mode = evt.transcript_mode or ("final" if evt.is_final else "delta")
+                if evt.text:
+                    self._pending_input_transcript = self._merge_input_buffer(
+                        self._pending_input_transcript,
+                        evt.text,
+                        mode,
+                    )
+                    if evt.is_final and not self._awaiting_first_audio:
+                        self._begin_response_cycle(count_user_turn=True)
+                    await websocket.send_json(
+                        {
+                            "type": "input_transcript",
+                            "text": evt.text,
+                            "is_final": evt.is_final,
+                            "mode": mode,
+                        }
+                    )
+                elif evt.is_final:
+                    await websocket.send_json(
+                        {
+                            "type": "input_transcript",
+                            "text": "",
+                            "is_final": True,
+                            "mode": "final",
+                        }
+                    )
                 if evt.is_final:
-                    await self._emit_user_intent_if_matched(websocket, evt.text)
+                    await self._flush_pending_input_intent(websocket)
                 continue
 
             if evt.type == "output_transcript" and evt.text:
+                await self._flush_pending_input_intent(websocket)
                 self._aura_turn_has_output = True
                 await websocket.send_json(
                     {

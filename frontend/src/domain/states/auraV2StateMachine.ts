@@ -53,7 +53,7 @@ export type AuraV2MachineEvent =
   | { readonly type: "DEFENSE_CAPTURE_CANCELLED" }
   | { readonly type: "DEFENSE_CAPTURE_FAILED"; readonly reason: string }
   | { readonly type: "DEFENSE_TURN_SUBMITTED" }
-  | { readonly type: "DEFENSE_TURN_FAILED" }
+  | { readonly type: "DEFENSE_TURN_FAILED"; readonly returnToReady?: boolean }
   | { readonly type: "DEFENSE_TURN_ADVANCED" }
   | { readonly type: "DEFENSE_TURN_COMPLETED" }
   | { readonly type: "DEFENSE_CLOSING_SPEECH_STARTED" }

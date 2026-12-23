@@ -190,12 +190,14 @@ class GeminiV2LiveSession:
                     )
 
                 final_in = getattr(sc, "input_transcription", None)
-                if final_in and getattr(final_in, "text", None):
+                if final_in and (
+                    getattr(final_in, "text", None) or bool(getattr(final_in, "finished", False))
+                ):
                     finished_flag = getattr(final_in, "finished", None)
                     is_final_in = bool(finished_flag) if finished_flag is not None else False
                     yield LiveServerEvent(
                         type="input_transcript",
-                        text=final_in.text,
+                        text=getattr(final_in, "text", None) or "",
                         is_final=is_final_in,
                         transcript_mode="final" if is_final_in else "delta",
                         model_used=self._model_used,
@@ -289,6 +291,7 @@ class GeminiV2LiveGatewayAdapter:
         if thinking not in {"MINIMAL", "LOW", "MEDIUM", "HIGH"}:
             thinking = "MINIMAL"
 
+        silence_ms = max(500, min(5000, int(getattr(config, "silence_duration_ms", 1800) or 1800)))
         return types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
             input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -302,7 +305,12 @@ class GeminiV2LiveGatewayAdapter:
             ),
             thinking_config=types.ThinkingConfig(thinking_level=thinking),
             realtime_input_config=types.RealtimeInputConfig(
-                automatic_activity_detection=types.AutomaticActivityDetection(disabled=False)
+                automatic_activity_detection=types.AutomaticActivityDetection(
+                    disabled=False,
+                    end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+                    silence_duration_ms=silence_ms,
+                    prefix_padding_ms=300,
+                )
             ),
             system_instruction=config.system_instruction,
         )
@@ -349,6 +357,9 @@ _INTERNAL_KICKOFF_PREFIXES = (
     "Acompaña brevemente",
     "Resume brevemente",
     "Pregunta con calidez",
+    "Agradece brevemente",
+    "Presenta de forma",
+    "Indica brevemente",
 )
 
 

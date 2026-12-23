@@ -76,9 +76,13 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
                 ? "Analizando documento"
                 : experience.stage === "PREPARING_DEFENSE" && !experience.isSummarySpeaking
                   ? "Preparando sustentación"
-                  : experience.stage === "DEFENSE_EVALUATING_TURN"
-                    ? "Analizando respuesta"
-                    : undefined
+                  : experience.stage === "DEFENSE_EVALUATING_TURN" || experience.liveDefense.isEvaluating
+                    ? "Procesando respuesta"
+                    : experience.stage === "DEFENSE_COMPLETED"
+                      ? "Sustentación finalizada"
+                      : isDefenseStage && experience.liveMode.active
+                        ? experience.liveDefense.statusLabel
+                        : undefined
           }
           statusSubtitleOverride={
             isPreparingVoice
@@ -86,10 +90,12 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
               : isAnalyzing
                 ? "Espera un momento, te avisaré al terminar"
                 : experience.stage === "DEFENSE_READY_TO_LISTEN"
-                  ? "Preparado para escuchar tu respuesta"
+                  ? experience.liveMode.active
+                    ? "Habla con naturalidad o pulsa «Finalizar respuesta»"
+                    : "Preparado para escuchar tu respuesta"
                   : experience.stage === "DEFENSE_PROCESSING_AUDIO"
                     ? "Procesando tu respuesta grabada"
-                    : experience.stage === "DEFENSE_EVALUATING_TURN"
+                    : experience.stage === "DEFENSE_EVALUATING_TURN" || experience.liveDefense.isEvaluating
                       ? "Revisando tu respuesta para continuar"
                       : experience.stage === "DEFENSE_COMPLETED"
                         ? experience.defenseResults.status === "loading"
@@ -124,6 +130,8 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             onNewDocument={experience.handleClearFile}
             onBackToWelcome={experience.handleBackToWelcome}
             isLiveActive={experience.liveMode.active}
+            liveSubtitle={experience.liveMode.subtitles}
+            liveDefense={experience.liveDefense}
             canOpenLiveLab={experience.liveLabEnabled && !experience.liveMode.active && Boolean(onOpenLiveLab)}
             onOpenLiveLab={onOpenLiveLab}
           />
@@ -137,6 +145,8 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             interimTranscript={experience.confirmInterimTranscript}
             isSpeakingPrompt={experience.isConfirmVoiceActive}
             isLiveActive={experience.liveMode.active}
+            isAuraSpeaking={experience.liveMode.isAuraSpeaking}
+            liveSubtitle={experience.liveMode.subtitles}
             lastNotice={experience.lastNotice ?? experience.liveMode.notice}
             onConfirmReady={experience.handleConfirmReady}
             onNeedMoreTime={experience.handleNeedMoreTime}
@@ -152,6 +162,9 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             result={experience.analysisResult}
             metadataStatus={experience.metadataStatus}
             canRetryMetadata={Boolean(experience.completedDocId)}
+            isLiveActive={experience.liveMode.active}
+            isAuraSpeaking={experience.liveMode.isAuraSpeaking}
+            liveSubtitle={experience.liveMode.subtitles}
             onCancelAnalysis={experience.handleCancelAnalysis}
             onRetryMetadata={experience.handleRetryMetadata}
             onNewDocument={experience.handleClearFile}
@@ -162,6 +175,9 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             stage={experience.stage}
             selectedDocument={experience.selectedDocument}
             lastNotice={experience.lastNotice}
+            isLiveActive={experience.liveMode.active}
+            isAuraSpeaking={experience.liveMode.isAuraSpeaking}
+            liveSubtitle={experience.liveMode.subtitles}
             onFileChosen={experience.handleFileChosen}
             onClearFile={experience.handleClearFile}
             onPrepareAnalysis={experience.handleStartAnalysis}
@@ -173,7 +189,10 @@ export default function AuraV2Page({ onBackToV1, onOpenLiveLab }: AuraV2PageProp
             canContinue={experience.canContinue}
             lastNotice={experience.lastNotice}
             isNativeLiveAvailable={experience.liveMode.available}
+            isLiveActive={experience.liveMode.active}
             isLiveConnecting={experience.liveMode.connecting}
+            isAuraSpeaking={experience.liveMode.isAuraSpeaking}
+            liveSubtitle={experience.liveMode.subtitles}
             onActivateVoice={experience.handleActivateVoice}
             onContinue={experience.handleContinue}
             onBackToWelcome={experience.handleBackToWelcome}

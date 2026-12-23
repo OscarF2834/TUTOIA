@@ -41,6 +41,7 @@ class V2LiveStatusResponseSchema(BaseModel):
     language: str
     ws_path: str
     max_duration_seconds: int
+    silence_duration_ms: int
     api_key_configured: bool
 
 
@@ -72,6 +73,36 @@ def _resolve_stage_context(
     """Resuelve contexto de solo lectura para una etapa V2 sin re-analizar ni mutar BD."""
     normalized = stage.strip().upper()
     language = container.settings.V2_LIVE_LANGUAGE
+
+    if normalized == "DEFENSE_EVALUATING":
+        # No consultar PrepareV2LiveAcademicContextUseCase aquí porque EVALUATING_TURN
+        # mantiene el lock transaccional y respondería 409.
+        resolved_sid: str | None = None
+        if raw_session_id:
+            resolved_sid = str(UUID(raw_session_id))
+        return (
+            build_aura_live_stage_system_instruction(normalized, language=language),
+            build_aura_live_stage_kickoff(normalized),
+            None,
+            resolved_sid,
+        )
+
+    if normalized == "DEFENSE_COMPLETED":
+        if not raw_session_id:
+            raise ValueError("La etapa DEFENSE_COMPLETED requiere un session_id académico válido.")
+        parsed_session_id = UUID(raw_session_id)
+        with container.session_factory() as db:
+            completed_ctx = container.prepare_v2_live_completed_context_uc(db).execute(parsed_session_id)
+        return (
+            build_aura_live_stage_system_instruction(
+                normalized,
+                completed_ctx=completed_ctx,
+                language=language,
+            ),
+            build_aura_live_stage_kickoff(normalized, completed_ctx=completed_ctx),
+            completed_ctx.prep_latency_ms,
+            str(completed_ctx.session_id),
+        )
 
     if normalized == "DEFENSE_QUESTION" or raw_session_id is not None:
         if not raw_session_id:
@@ -131,6 +162,7 @@ def get_v2_live_status(
         language=s.V2_LIVE_LANGUAGE,
         ws_path="/api/v2/aura/live/ws",
         max_duration_seconds=s.V2_LIVE_MAX_DURATION_SECONDS,
+        silence_duration_ms=s.V2_LIVE_SILENCE_DURATION_MS,
         api_key_configured=bool(s.GEMINI_API_KEY.strip()),
     )
 
@@ -311,6 +343,7 @@ async def aura_v2_live_websocket(websocket: WebSocket) -> None:
         thinking_level=settings.V2_LIVE_THINKING_LEVEL,
         system_instruction=system_instruction,
         max_duration_seconds=settings.V2_LIVE_MAX_DURATION_SECONDS,
+        silence_duration_ms=settings.V2_LIVE_SILENCE_DURATION_MS,
         kickoff_prompt=kickoff_prompt,
         context_prep_ms=context_prep_ms,
         academic_session_id=academic_session_id,

@@ -88,12 +88,20 @@ export function transitionDefenseStage(
         ? buildSnapshot("DEFENSE_READY_TO_LISTEN", true, false, event.reason, false)
         : current;
     case "DEFENSE_TURN_SUBMITTED":
-      return current.stage === "DEFENSE_ANSWER_CAPTURED"
+      return current.stage === "DEFENSE_ANSWER_CAPTURED" ||
+        current.stage === "DEFENSE_READY_TO_LISTEN" ||
+        current.stage === "DEFENSE_ACTIVE"
         ? buildSnapshot("DEFENSE_EVALUATING_TURN", true, false, null, false)
         : current;
     case "DEFENSE_TURN_FAILED":
       return current.stage === "DEFENSE_EVALUATING_TURN"
-        ? buildSnapshot("DEFENSE_ANSWER_CAPTURED", true, false, null, false)
+        ? buildSnapshot(
+            event.returnToReady ? "DEFENSE_READY_TO_LISTEN" : "DEFENSE_ANSWER_CAPTURED",
+            true,
+            false,
+            null,
+            false,
+          )
         : current;
     case "DEFENSE_TURN_ADVANCED":
       return current.stage === "DEFENSE_EVALUATING_TURN"

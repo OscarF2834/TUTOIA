@@ -4,8 +4,14 @@ import type {
   AuraV2LiveBackendStatus,
   AuraV2LiveControllerStatus,
   AuraV2LiveNativeStage,
+  AuraV2LiveSubtitleView,
   AuraV2LiveUserIntent,
 } from "@/domain/models/auraV2Live";
+import {
+  resolveDefenseStudentStatus,
+  type DefenseStudentStatus,
+  type LiveDefenseTurnPhase,
+} from "@/domain/rules/auraV2LiveDefenseRules";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { createInitialAuraV2Snapshot, transitionAuraV2State } from "@/domain/states/auraV2StateMachine";
 import { fetchAuraV2LiveStatus } from "@/infrastructure/api/auraV2LiveClient";
@@ -18,6 +24,7 @@ import { useAuraV2Confirmation } from "@/presentation/hooks/useAuraV2Confirmatio
 import { useAuraV2DefenseFlow } from "@/presentation/hooks/useAuraV2DefenseFlow";
 import { useAuraV2DocumentSelection } from "@/presentation/hooks/useAuraV2DocumentSelection";
 import { useAuraV2LiveController } from "@/presentation/hooks/useAuraV2LiveController";
+import { useAuraV2LiveDefenseTurn } from "@/presentation/hooks/useAuraV2LiveDefenseTurn";
 import { useAuraV2VoicePlayback } from "@/presentation/hooks/useAuraV2VoicePlayback";
 
 export interface AuraV2NativeLiveModeView {
@@ -31,11 +38,27 @@ export interface AuraV2NativeLiveModeView {
   readonly isAuraSpeaking: boolean;
   readonly isUserSpeaking: boolean;
   readonly notice: string | null;
+  readonly subtitles: AuraV2LiveSubtitleView;
+  readonly silenceDurationMs: number;
   readonly startLive: () => void;
   readonly pauseLive: () => void;
   readonly reconnectLive: () => void;
   readonly toggleMute: () => void;
   readonly interrupt: () => void;
+}
+
+export interface AuraV2LiveDefenseView {
+  readonly accumulatedAnswer: string;
+  readonly wordCount: number;
+  readonly canFinalize: boolean;
+  readonly phase: LiveDefenseTurnPhase;
+  readonly statusLabel: string;
+  readonly statusTone: DefenseStudentStatus["tone"];
+  readonly notice: string | null;
+  readonly isEvaluating: boolean;
+  readonly hasPendingAnswer: boolean;
+  readonly finalizeAnswer: () => void;
+  readonly clearDraft: () => void;
 }
 
 function mapStageToLiveStage(stage: AuraV2Stage): AuraV2LiveNativeStage {
@@ -45,6 +68,8 @@ function mapStageToLiveStage(stage: AuraV2Stage): AuraV2LiveNativeStage {
   if (stage === "ANALYZING_DOCUMENT") return "ANALYZING";
   if (stage === "DOCUMENT_SUMMARY") return "SUMMARY";
   if (stage === "AWAITING_READY_CONFIRM") return "CONFIRMATION";
+  if (stage === "DEFENSE_EVALUATING_TURN") return "DEFENSE_EVALUATING";
+  if (stage === "DEFENSE_COMPLETED") return "DEFENSE_COMPLETED";
   if (
     stage === "PREPARING_DEFENSE" ||
     stage === "DEFENSE_ACTIVE" ||
@@ -53,8 +78,6 @@ function mapStageToLiveStage(stage: AuraV2Stage): AuraV2LiveNativeStage {
     stage === "DEFENSE_LISTENING" ||
     stage === "DEFENSE_PROCESSING_AUDIO" ||
     stage === "DEFENSE_ANSWER_CAPTURED" ||
-    stage === "DEFENSE_EVALUATING_TURN" ||
-    stage === "DEFENSE_COMPLETED" ||
     stage === "DEFENSE_ERROR"
   ) {
     return "DEFENSE_QUESTION";
@@ -91,6 +114,10 @@ export function useAuraV2Experience() {
   const activeLiveStageRef = useRef<AuraV2LiveNativeStage | null>(null);
   const pendingLiveQuestionResolveRef = useRef<((outcome: string) => void) | null>(null);
   const defenseSessionIdRef = useRef<string | null>(null);
+  const hasActiveDefenseQuestionRef = useRef(false);
+  const liveDefenseTurnRef = useRef<{ handleUserUtterance: (text: string) => void }>({
+    handleUserUtterance: () => {},
+  });
 
   const voice = useAuraV2VoicePlayback();
   const { playScript, playSessionSpeech, playClosingSpeech, stopSpeech, markAudioUnavailable, toggleMute } = voice;
@@ -196,13 +223,28 @@ export function useAuraV2Experience() {
           triggerPrompt: true,
         });
       }
-      resolvePendingLiveQuestion("tts");
+      if (activeLiveStageRef.current !== "DEFENSE_EVALUATING") {
+        resolvePendingLiveQuestion("tts");
+      }
     },
     onInterrupted: () => {
       if (!mountedRef.current) return;
-      resolvePendingLiveQuestion("tts");
+      if (activeLiveStageRef.current !== "DEFENSE_EVALUATING") {
+        resolvePendingLiveQuestion("tts");
+      }
     },
     onUserIntent: handleLiveUserIntent,
+    onUserUtteranceFinalized: (text) => {
+      if (!mountedRef.current || !hasActiveDefenseQuestionRef.current) return;
+      const st = stageRef.current;
+      if (
+        st === "DEFENSE_ACTIVE" ||
+        st === "DEFENSE_READY_TO_LISTEN" ||
+        st === "DEFENSE_ANSWER_CAPTURED"
+      ) {
+        liveDefenseTurnRef.current.handleUserUtterance(text);
+      }
+    },
     onExpired: (message) => {
       if (!mountedRef.current) return;
       setLiveNotice(message);
@@ -280,6 +322,7 @@ export function useAuraV2Experience() {
         documentId: completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null,
         sessionId: defenseSessionIdRef.current,
         triggerPrompt,
+        silenceDurationMs: cfg.silenceDurationMs ?? 1800,
       });
     },
     [invalidateConfirmVoice, stopListening, stopSpeech],
@@ -332,6 +375,33 @@ export function useAuraV2Experience() {
       return playSessionSpeech(sessionId, fallbackText, hooks);
     },
     [playSessionSpeech],
+  );
+
+  const playClosingSpeechOrLive = useCallback(
+    async (
+      sessionId: string,
+      fallbackText: string,
+      hooks?: { onStarted?: () => void; onFinished?: (outcome: string) => void; onFailed?: () => void },
+    ) => {
+      if (isLiveEngagedRef.current) {
+        activeLiveStageRef.current = "DEFENSE_COMPLETED";
+        const sent = liveControllerRef.current.updateStage({
+          stage: "DEFENSE_COMPLETED",
+          sessionId,
+          triggerPrompt: true,
+        });
+        if (sent) {
+          hooks?.onStarted?.();
+          const outcome = await new Promise<string>((resolve) => {
+            pendingLiveQuestionResolveRef.current = resolve;
+          });
+          hooks?.onFinished?.(outcome);
+          return outcome;
+        }
+      }
+      return playClosingSpeech(sessionId, fallbackText, hooks);
+    },
+    [playClosingSpeech],
   );
 
   const playContextScript = useCallback(
@@ -453,12 +523,33 @@ export function useAuraV2Experience() {
     dispatch,
     playScript: playScriptOrLive,
     playSessionSpeech: playSessionSpeechOrLive,
-    playClosingSpeech,
+    playClosingSpeech: playClosingSpeechOrLive,
     stopSpeech,
   });
   defenseSessionIdRef.current = defenseFlow.defenseSession?.sessionId ?? null;
+  hasActiveDefenseQuestionRef.current = Boolean(defenseFlow.defenseSession?.activeQuestion);
   startDefenseRef.current = defenseFlow.startDefense;
-  const { resetDefenseFlow } = defenseFlow;
+  const { resetDefenseFlow, confirmExternalTurn } = defenseFlow;
+
+  const liveDefenseTurn = useAuraV2LiveDefenseTurn({
+    session: defenseFlow.defenseSession,
+    isCompletedStage: snapshot.stage === "DEFENSE_COMPLETED",
+    onBeforeSubmit: (sessionId) => {
+      if (!isLiveEngagedRef.current) return;
+      liveControllerRef.current.interrupt();
+      activeLiveStageRef.current = "DEFENSE_EVALUATING";
+      liveControllerRef.current.updateStage({
+        stage: "DEFENSE_EVALUATING",
+        sessionId,
+        triggerPrompt: true,
+      });
+    },
+    onSubmitted: () => dispatch({ type: "DEFENSE_TURN_SUBMITTED" }),
+    onFailed: () => dispatch({ type: "DEFENSE_TURN_FAILED", returnToReady: true }),
+    onConfirmed: (next) => confirmExternalTurn(next),
+    onSessionLost: (reason) => dispatch({ type: "DEFENSE_SESSION_FAILED", reason }),
+  });
+  liveDefenseTurnRef.current = liveDefenseTurn;
 
   playReadyPromptRef.current = async (doc: FdcDocumentResult | null) => {
     if (isLiveEngagedRef.current) {
@@ -584,6 +675,8 @@ export function useAuraV2Experience() {
     isAuraSpeaking: liveController.isAuraSpeaking,
     isUserSpeaking: liveController.isUserSpeaking,
     notice: liveNotice ?? liveController.errorMessage,
+    subtitles: liveController.stageSubtitles,
+    silenceDurationMs: liveBackendStatus?.silenceDurationMs ?? 1800,
     startLive: () => void startNativeLive(),
     pauseLive: () => {
       liveControllerRef.current.pause();
@@ -613,6 +706,28 @@ export function useAuraV2Experience() {
     },
   };
 
+  const studentDefenseStatus = resolveDefenseStudentStatus({
+    stage: snapshot.stage,
+    session: defenseFlow.defenseSession,
+    livePhase: liveDefenseTurn.phase,
+    isAuraSpeaking: isLiveActive && liveController.isAuraSpeaking,
+    isUserSpeaking: isLiveActive && liveController.isUserSpeaking,
+  });
+
+  const liveDefense: AuraV2LiveDefenseView = {
+    accumulatedAnswer: liveDefenseTurn.accumulatedAnswer,
+    wordCount: liveDefenseTurn.wordCount,
+    canFinalize: liveDefenseTurn.canFinalize,
+    phase: liveDefenseTurn.phase,
+    statusLabel: studentDefenseStatus.label,
+    statusTone: studentDefenseStatus.tone,
+    notice: liveDefenseTurn.notice,
+    isEvaluating: liveDefenseTurn.isEvaluating,
+    hasPendingAnswer: liveDefenseTurn.hasPendingAnswer,
+    finalizeAnswer: liveDefenseTurn.finalizeAnswer,
+    clearDraft: liveDefenseTurn.clearDraft,
+  };
+
   return {
     ...snapshot,
     isMuted: isLiveActive ? liveController.isMuted : voice.isMuted,
@@ -621,6 +736,7 @@ export function useAuraV2Experience() {
     voiceStatus: voice.voiceStatus,
     telemetryRef: voice.telemetryRef,
     liveMode,
+    liveDefense,
     liveLabEnabled: Boolean(liveBackendStatus?.enabled),
     selectedDocument,
     progress: analysis.progress,
@@ -639,6 +755,7 @@ export function useAuraV2Experience() {
     handleToggleMute: isLiveActive ? liveController.toggleMute : toggleMute,
     handleReplay: () => {
       if (isLiveEngagedRef.current) {
+        if (liveDefenseTurn.isEvaluating) return;
         const liveStage = mapStageToLiveStage(snapshot.stage);
         liveControllerRef.current.updateStage({
           stage: liveStage,
@@ -693,7 +810,19 @@ export function useAuraV2Experience() {
     handleCancelDefense: defenseFlow.cancelDefense,
     handleRetryDefense: () =>
       defenseFlow.retryDefense(completedDocIdRef.current ?? analysisResultRef.current?.documentId ?? null),
-    handleReplayDefenseQuestion: defenseFlow.replayDefenseQuestion,
+    handleReplayDefenseQuestion: () => {
+      if (isLiveEngagedRef.current) {
+        if (liveDefenseTurn.isEvaluating || !defenseSessionIdRef.current) return;
+        activeLiveStageRef.current = "DEFENSE_QUESTION";
+        liveControllerRef.current.updateStage({
+          stage: "DEFENSE_QUESTION",
+          sessionId: defenseSessionIdRef.current,
+          triggerPrompt: true,
+        });
+        return;
+      }
+      defenseFlow.replayDefenseQuestion();
+    },
     handleContinueReadingDefense: defenseFlow.continueReadingDefense,
     handleBackToWelcome,
   };

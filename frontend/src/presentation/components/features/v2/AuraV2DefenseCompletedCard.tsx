@@ -11,11 +11,16 @@ import {
   Volume2,
 } from "lucide-react";
 import type { AuraV2Verdict } from "@/domain/models/auraV2";
+import type { AuraV2LiveSubtitleView } from "@/domain/models/auraV2Live";
+import { AuraV2LiveSubtitleBox } from "@/presentation/components/features/v2/AuraV2LiveSubtitleBox";
 import type { AuraV2DefenseResultsState } from "@/presentation/hooks/useAuraV2DefenseResults";
 
 export interface AuraV2DefenseCompletedCardProps {
   projectTitle: string;
   resultsState: AuraV2DefenseResultsState;
+  isLiveActive?: boolean;
+  isAuraSpeaking?: boolean;
+  liveSubtitle?: AuraV2LiveSubtitleView;
   onNewDocument: () => void;
   onBackToWelcome: () => void;
 }
@@ -38,6 +43,9 @@ const VERDICT_STYLE: Record<AuraV2Verdict, { label: string; badge: string }> = {
 export function AuraV2DefenseCompletedCard({
   projectTitle,
   resultsState,
+  isLiveActive = false,
+  isAuraSpeaking = false,
+  liveSubtitle,
   onNewDocument,
   onBackToWelcome,
 }: AuraV2DefenseCompletedCardProps) {
@@ -118,7 +126,7 @@ export function AuraV2DefenseCompletedCard({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[0.2em] text-cyan-300">
               <Award className="h-4 w-4" aria-hidden="true" />
-              <span>Resultados preliminares</span>
+              <span>Sustentación finalizada</span>
             </div>
             <h2 className="text-base font-medium text-slate-100 md:text-lg">{projectTitle}</h2>
             <p className="text-xs text-slate-400">
@@ -188,6 +196,17 @@ export function AuraV2DefenseCompletedCard({
             )}
           </div>
         </div>
+
+        {isLiveActive && (
+          <AuraV2LiveSubtitleBox
+            text={liveSubtitle?.auraText ?? null}
+            isSpeaking={isAuraSpeaking}
+            interrupted={liveSubtitle?.auraInterrupted}
+            speakerLabel="Cierre de AURA en vivo"
+            fallbackPlaceholder="AURA está presentando el cierre oficial de tu sustentación…"
+            compact
+          />
+        )}
 
         {results.closingMessage && (
           <div className="rounded-xl border border-slate-700/60 bg-slate-950/55 p-3.5">

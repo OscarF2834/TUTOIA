@@ -181,5 +181,6 @@ export function useAuraV2DefenseFlow(deps: UseAuraV2DefenseFlowDeps) {
     replayDefenseQuestion,
     continueReadingDefense,
     retryDefense,
+    confirmExternalTurn: handleTurnConfirmed,
   };
 }

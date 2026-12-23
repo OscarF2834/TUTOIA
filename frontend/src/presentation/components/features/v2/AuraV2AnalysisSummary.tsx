@@ -1,6 +1,8 @@
 import { ArrowLeft, CheckCircle2, FileText, Loader2, RefreshCw, X } from "lucide-react";
 import type { AuraV2AnalysisProgress } from "@/domain/models/auraV2";
+import type { AuraV2LiveSubtitleView } from "@/domain/models/auraV2Live";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
+import { AuraV2LiveSubtitleBox } from "@/presentation/components/features/v2/AuraV2LiveSubtitleBox";
 import type { MetadataLoadStatus } from "@/presentation/hooks/useAuraV2Analysis";
 
 export interface AuraV2AnalysisSummaryProps {
@@ -9,6 +11,9 @@ export interface AuraV2AnalysisSummaryProps {
   result: FdcDocumentResult | null;
   metadataStatus: MetadataLoadStatus;
   canRetryMetadata: boolean;
+  isLiveActive?: boolean;
+  isAuraSpeaking?: boolean;
+  liveSubtitle?: AuraV2LiveSubtitleView;
   onCancelAnalysis: () => void;
   onRetryMetadata: () => void;
   onNewDocument: () => void;
@@ -21,6 +26,9 @@ export function AuraV2AnalysisSummary({
   result,
   metadataStatus,
   canRetryMetadata,
+  isLiveActive = false,
+  isAuraSpeaking = false,
+  liveSubtitle,
   onCancelAnalysis,
   onRetryMetadata,
   onNewDocument,
@@ -39,6 +47,15 @@ export function AuraV2AnalysisSummary({
           <Loader2 className="h-4 w-4 animate-spin text-cyan-300" aria-hidden="true" />
           <span>{progress?.label ?? "Iniciando revisión..."}</span>
         </div>
+        {isLiveActive && (
+          <AuraV2LiveSubtitleBox
+            text={liveSubtitle?.auraText ?? null}
+            isSpeaking={isAuraSpeaking}
+            interrupted={liveSubtitle?.auraInterrupted}
+            fallbackPlaceholder="AURA te acompaña mientras revisa el documento…"
+            compact
+          />
+        )}
         <button
           type="button"
           onClick={onCancelAnalysis}
@@ -101,6 +118,18 @@ export function AuraV2AnalysisSummary({
               Focos detectados: {result.analysis.detectedGaps.length}
             </span>
           </div>
+
+          {isLiveActive && (
+            <div className="mt-3">
+              <AuraV2LiveSubtitleBox
+                text={liveSubtitle?.auraText ?? null}
+                isSpeaking={isAuraSpeaking}
+                interrupted={liveSubtitle?.auraInterrupted}
+                fallbackPlaceholder="AURA está preparando el resumen hablado de tu proyecto…"
+                compact
+              />
+            </div>
+          )}
         </>
       ) : (
         <div

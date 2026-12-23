@@ -8,15 +8,20 @@ import {
   type AuraV2LiveControllerStatus,
   type AuraV2LiveMetrics,
   type AuraV2LiveNativeStage,
+  type AuraV2LiveSubtitleView,
   type AuraV2LiveTranscriptEntry,
   type AuraV2LiveUserIntent,
 } from "@/domain/models/auraV2Live";
 import {
   mergeIncrementalTranscript,
+  selectLatestLiveSubtitles,
   type LiveTranscriptMode,
 } from "@/domain/rules/auraV2LiveTranscript";
 import { AuraV2LiveWsClient } from "@/infrastructure/api/auraV2LiveClient";
-import { AuraV2LiveAudioEngine } from "@/infrastructure/audio/auraV2LiveAudioEngine";
+import {
+  AuraV2LiveAudioEngine,
+  DEFAULT_LIVE_SILENCE_DURATION_MS,
+} from "@/infrastructure/audio/auraV2LiveAudioEngine";
 
 export interface LiveConnectOptions {
   readonly wsPath: string;
@@ -27,6 +32,7 @@ export interface LiveConnectOptions {
   readonly projectTitle?: string;
   readonly contextSummary?: string;
   readonly triggerPrompt?: boolean;
+  readonly silenceDurationMs?: number;
 }
 
 export interface LiveStageUpdateOptions {
@@ -50,6 +56,7 @@ export interface UseAuraV2LiveControllerOptions {
     stage: AuraV2LiveNativeStage,
     transcript: string,
   ) => void;
+  readonly onUserUtteranceFinalized?: (text: string) => void;
   readonly onFallbackToTraditional?: (reason: string) => void;
   readonly onExpired?: (message: string) => void;
 }
@@ -68,6 +75,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<AuraV2LiveMetrics>(EMPTY_LIVE_METRICS);
   const [transcripts, setTranscripts] = useState<AuraV2LiveTranscriptEntry[]>([]);
+  const [stageTranscriptStartIdx, setStageTranscriptStartIdx] = useState(0);
 
   const internalTelemetryRef = useRef<AuraV2AudioTelemetry>(IDLE_AURA_V2_TELEMETRY);
   const telemetryRef = options.externalTelemetryRef ?? internalTelemetryRef;
@@ -77,6 +85,12 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
 
   const statusRef = useRef<AuraV2LiveControllerStatus>("idle");
   statusRef.current = status;
+
+  const transcriptsRef = useRef<AuraV2LiveTranscriptEntry[]>([]);
+  transcriptsRef.current = transcripts;
+  const stageTranscriptStartIdxRef = useRef(0);
+  const emittedUserUtteranceIdsRef = useRef<Set<string>>(new Set());
+  const activeUserBufferRef = useRef("");
 
   const engineRef = useRef<AuraV2LiveAudioEngine | null>(null);
   const wsRef = useRef<AuraV2LiveWsClient | null>(null);
@@ -137,14 +151,25 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
     [clearIdleTimer, setAuraSpeakingSafe, setUserSpeakingSafe, telemetryRef],
   );
 
+  const commitTranscriptList = useCallback((next: AuraV2LiveTranscriptEntry[]) => {
+    transcriptsRef.current = next;
+    setTranscripts(next);
+  }, []);
+
+  const resetStageSubtitlesWindow = useCallback(() => {
+    const nextStart = transcriptsRef.current.length;
+    stageTranscriptStartIdxRef.current = nextStart;
+    setStageTranscriptStartIdx(nextStart);
+  }, []);
+
   const upsertTranscript = useCallback(
     (
       speaker: "user" | "aura",
       text: string,
       isFinal: boolean,
       mode: LiveTranscriptMode = "delta",
-    ) => {
-      if (!text.trim()) return;
+    ): { entryId: string; mergedText: string } | null => {
+      if (!text.trim()) return null;
       const existingId = activeTranscriptIdsRef.current[speaker];
       const entryId =
         existingId ?? `${speaker}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -154,54 +179,87 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         minute: "2-digit",
         second: "2-digit",
       });
-      setTranscripts((prev) => {
-        const idx = prev.findIndex((item) => item.id === entryId);
-        if (idx >= 0) {
-          const current = prev[idx];
-          const mergedText = mergeIncrementalTranscript(current.text, text, mode);
-          const copy = [...prev];
-          copy[idx] = {
-            ...current,
-            text: mergedText,
-            isFinal,
-            timestamp,
-          };
-          return copy;
-        }
-        return [
+      const prev = transcriptsRef.current;
+      const idx = prev.findIndex((item) => item.id === entryId);
+      let mergedText = text.trim();
+      let next: AuraV2LiveTranscriptEntry[];
+      if (idx >= 0) {
+        const current = prev[idx];
+        mergedText = mergeIncrementalTranscript(current.text, text, mode);
+        next = [...prev];
+        next[idx] = {
+          ...current,
+          text: mergedText,
+          isFinal,
+          timestamp,
+        };
+      } else {
+        next = [
           ...prev.slice(-29),
           {
             id: entryId,
             speaker,
-            text: text.trim(),
+            text: mergedText,
             isFinal,
             timestamp,
           },
         ];
-      });
+        if (prev.length >= 30 && stageTranscriptStartIdxRef.current > 0) {
+          const adjusted = Math.max(0, stageTranscriptStartIdxRef.current - 1);
+          stageTranscriptStartIdxRef.current = adjusted;
+          setStageTranscriptStartIdx(adjusted);
+        }
+      }
+      commitTranscriptList(next);
+      return { entryId, mergedText };
     },
-    [],
+    [commitTranscriptList],
   );
 
+  const emitUserUtteranceOnce = useCallback((entryId: string | null, rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean) return;
+    if (entryId) {
+      if (emittedUserUtteranceIdsRef.current.has(entryId)) return;
+      emittedUserUtteranceIdsRef.current.add(entryId);
+      if (emittedUserUtteranceIdsRef.current.size > 128) {
+        const first = emittedUserUtteranceIdsRef.current.values().next().value;
+        if (first) emittedUserUtteranceIdsRef.current.delete(first);
+      }
+    }
+    optionsRef.current.onUserUtteranceFinalized?.(clean);
+  }, []);
+
   const finalizeActiveTranscript = useCallback(
-    (speaker: "user" | "aura", interrupted = false) => {
+    (speaker: "user" | "aura", interrupted = false): { entryId: string; text: string } | null => {
       const existingId = activeTranscriptIdsRef.current[speaker];
-      if (!existingId) return;
+      if (!existingId) return null;
       activeTranscriptIdsRef.current[speaker] = null;
-      setTranscripts((prev) =>
-        prev.map((item) =>
-          item.id === existingId
-            ? {
-                ...item,
-                isFinal: true,
-                interrupted: interrupted ? true : item.interrupted,
-              }
-            : item,
-        ),
+      const current = transcriptsRef.current.find((item) => item.id === existingId);
+      const next = transcriptsRef.current.map((item) =>
+        item.id === existingId
+          ? {
+              ...item,
+              isFinal: true,
+              interrupted: interrupted ? true : item.interrupted,
+            }
+          : item,
       );
+      commitTranscriptList(next);
+      if (!current) return null;
+      return { entryId: existingId, text: current.text };
     },
-    [],
+    [commitTranscriptList],
   );
+
+  const finalizePendingUserUtterance = useCallback(() => {
+    const finalized = finalizeActiveTranscript("user", false);
+    const text = finalized?.text || activeUserBufferRef.current;
+    activeUserBufferRef.current = "";
+    if (finalized && text.trim()) {
+      emitUserUtteranceOnce(finalized.entryId, text);
+    }
+  }, [emitUserUtteranceOnce, finalizeActiveTranscript]);
 
   const armIdleTimer = useCallback(
     (stage?: AuraV2LiveNativeStage) => {
@@ -232,8 +290,12 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
       if (!isReconnectAttempt) {
         reconnectCountRef.current = 0;
         pendingStageUpdateRef.current = null;
+        emittedUserUtteranceIdsRef.current.clear();
+        activeUserBufferRef.current = "";
+        stageTranscriptStartIdxRef.current = 0;
+        setStageTranscriptStartIdx(0);
         setConnectedVoice("");
-        setTranscripts([]);
+        commitTranscriptList([]);
         setMetrics(EMPTY_LIVE_METRICS);
       }
 
@@ -266,6 +328,10 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         },
         onAudioChunk: (b64, sampleRate, turnId) => {
           if (!mountedRef.current) return;
+          // Si AURA empieza a responder sin `finished=True` previo del usuario, cerrar el turno oral.
+          if (activeTranscriptIdsRef.current.user) {
+            finalizePendingUserUtterance();
+          }
           if (turnId !== null && activeTurnIdRef.current !== turnId) {
             activeTurnIdRef.current = turnId;
             firstChunkReceivedAtRef.current = performance.now();
@@ -277,13 +343,33 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         },
         onInputTranscript: (text, isFinal, mode) => {
           if (!mountedRef.current) return;
-          upsertTranscript("user", text, isFinal, mode);
-          if (lastConnectOptsRef.current?.stage) {
-            armIdleTimer(lastConnectOptsRef.current.stage);
+          if (text.trim()) {
+            const activeBefore = activeTranscriptIdsRef.current.user;
+            const res = upsertTranscript("user", text, isFinal, mode);
+            if (res) {
+              activeUserBufferRef.current = res.mergedText;
+              if (isFinal) {
+                activeUserBufferRef.current = "";
+                emitUserUtteranceOnce(res.entryId, res.mergedText);
+              }
+            } else if (isFinal && activeBefore) {
+              const prevEntry = transcriptsRef.current.find((t) => t.id === activeBefore);
+              const fallbackText = prevEntry?.text || activeUserBufferRef.current;
+              activeUserBufferRef.current = "";
+              emitUserUtteranceOnce(activeBefore, fallbackText);
+            }
+            if (lastConnectOptsRef.current?.stage) {
+              armIdleTimer(lastConnectOptsRef.current.stage);
+            }
+          } else if (isFinal) {
+            finalizePendingUserUtterance();
           }
         },
         onOutputTranscript: (text, isFinal, mode) => {
           if (!mountedRef.current) return;
+          if (activeTranscriptIdsRef.current.user) {
+            finalizePendingUserUtterance();
+          }
           upsertTranscript("aura", text, isFinal, mode);
         },
         onInterrupted: (updatedMetrics) => {
@@ -374,49 +460,52 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
         },
       });
 
-      const audioEngine = new AuraV2LiveAudioEngine({
-        onMicPcmChunk: (b64) => {
-          wsClient.sendAudioChunk(b64);
+      const audioEngine = new AuraV2LiveAudioEngine(
+        {
+          onMicPcmChunk: (b64) => {
+            wsClient.sendAudioChunk(b64);
+          },
+          onUserSpeechStart: () => {
+            setUserSpeakingSafe(true);
+          },
+          onUserSpeechEnd: () => {
+            setUserSpeakingSafe(false);
+            turnEndTimestampRef.current = performance.now();
+            wsClient.sendUserTurnEnd();
+          },
+          onClientBargeIn: () => {
+            finalizeActiveTranscript("aura", true);
+            setAuraSpeakingSafe(false);
+            setUserSpeakingSafe(true);
+            turnEndTimestampRef.current = performance.now();
+            firstChunkReceivedAtRef.current = null;
+            activeTurnIdRef.current = null;
+            wsClient.sendInterrupt();
+            optionsRef.current.onInterrupted?.();
+          },
+          onFirstAudioPlayed: () => {
+            const now = performance.now();
+            const receivedAt = firstChunkReceivedAtRef.current;
+            const playDelayMs =
+              receivedAt !== null ? Math.max(0, Math.round(now - receivedAt)) : null;
+            const startedAt = turnEndTimestampRef.current;
+            const fallbackLatencyMs =
+              startedAt !== null ? Math.max(0, Math.round(now - startedAt)) : null;
+            wsClient.sendPlaybackStarted(activeTurnIdRef.current, playDelayMs, fallbackLatencyMs);
+          },
+          onTelemetry: (telemetry) => {
+            telemetryRef.current = telemetry;
+          },
+          onError: (message) => {
+            cleanupResources(true);
+            setErrorMessage(message);
+            statusRef.current = "error";
+            setStatus("error");
+            optionsRef.current.onFallbackToTraditional?.(message);
+          },
         },
-        onUserSpeechStart: () => {
-          setUserSpeakingSafe(true);
-        },
-        onUserSpeechEnd: () => {
-          setUserSpeakingSafe(false);
-          turnEndTimestampRef.current = performance.now();
-          wsClient.sendUserTurnEnd();
-        },
-        onClientBargeIn: () => {
-          finalizeActiveTranscript("aura", true);
-          setAuraSpeakingSafe(false);
-          setUserSpeakingSafe(true);
-          turnEndTimestampRef.current = performance.now();
-          firstChunkReceivedAtRef.current = null;
-          activeTurnIdRef.current = null;
-          wsClient.sendInterrupt();
-          optionsRef.current.onInterrupted?.();
-        },
-        onFirstAudioPlayed: () => {
-          const now = performance.now();
-          const receivedAt = firstChunkReceivedAtRef.current;
-          const playDelayMs =
-            receivedAt !== null ? Math.max(0, Math.round(now - receivedAt)) : null;
-          const startedAt = turnEndTimestampRef.current;
-          const fallbackLatencyMs =
-            startedAt !== null ? Math.max(0, Math.round(now - startedAt)) : null;
-          wsClient.sendPlaybackStarted(activeTurnIdRef.current, playDelayMs, fallbackLatencyMs);
-        },
-        onTelemetry: (telemetry) => {
-          telemetryRef.current = telemetry;
-        },
-        onError: (message) => {
-          cleanupResources(true);
-          setErrorMessage(message);
-          statusRef.current = "error";
-          setStatus("error");
-          optionsRef.current.onFallbackToTraditional?.(message);
-        },
-      });
+        { silenceDurationMs: opts.silenceDurationMs ?? DEFAULT_LIVE_SILENCE_DURATION_MS },
+      );
 
       wsRef.current = wsClient;
       engineRef.current = audioEngine;
@@ -450,7 +539,10 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
       armIdleTimer,
       cleanupResources,
       clearIdleTimer,
+      commitTranscriptList,
+      emitUserUtteranceOnce,
       finalizeActiveTranscript,
+      finalizePendingUserUtterance,
       maxReconnects,
       setAuraSpeakingSafe,
       setUserSpeakingSafe,
@@ -466,6 +558,8 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
 
   const updateStage = useCallback(
     (opts: LiveStageUpdateOptions): boolean => {
+      const prevStage = lastConnectOptsRef.current?.stage;
+      const stageChanged = prevStage !== opts.stage;
       if (lastConnectOptsRef.current) {
         lastConnectOptsRef.current = {
           ...lastConnectOptsRef.current,
@@ -474,6 +568,12 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
           sessionId: opts.sessionId ?? lastConnectOptsRef.current.sessionId,
           triggerPrompt: opts.triggerPrompt,
         };
+      }
+      if (stageChanged || opts.triggerPrompt !== false) {
+        finalizeActiveTranscript("aura", false);
+        finalizeActiveTranscript("user", false);
+        activeUserBufferRef.current = "";
+        resetStageSubtitlesWindow();
       }
       armIdleTimer(opts.stage);
       if (statusRef.current === "connecting") {
@@ -485,7 +585,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
       }
       return wsRef.current?.sendUpdateStage(opts) ?? false;
     },
-    [armIdleTimer],
+    [armIdleTimer, finalizeActiveTranscript, resetStageSubtitlesWindow],
   );
 
   const pause = useCallback(() => {
@@ -550,6 +650,11 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
     };
   }, []);
 
+  const stageSubtitles: AuraV2LiveSubtitleView = selectLatestLiveSubtitles(
+    transcripts,
+    stageTranscriptStartIdx,
+  );
+
   return {
     status,
     connectedVoice,
@@ -564,6 +669,7 @@ export function useAuraV2LiveController(options: UseAuraV2LiveControllerOptions 
     errorMessage,
     metrics,
     transcripts,
+    stageSubtitles,
     telemetryRef,
     connect,
     updateStage,

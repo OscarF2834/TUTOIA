@@ -3,6 +3,11 @@ import { IDLE_AURA_V2_TELEMETRY } from "@/domain/models/auraV2";
 
 export const LIVE_INPUT_SAMPLE_RATE = 16000;
 export const LIVE_OUTPUT_SAMPLE_RATE = 24000;
+export const DEFAULT_LIVE_SILENCE_DURATION_MS = 1800;
+
+export interface LiveAudioEngineOptions {
+  readonly silenceDurationMs?: number;
+}
 
 export interface LiveAudioEngineCallbacks {
   onMicPcmChunk: (base64Pcm16k: string) => void;
@@ -105,14 +110,16 @@ export class AuraV2LiveAudioEngine {
   private micLevel = 0;
   private userSpeaking = false;
   private voiceFrames = 0;
-  private silenceFrames = 0;
+  private silenceElapsedMs = 0;
 
   private readonly speechThreshold = 0.022;
   private readonly bargeInFramesThreshold = 3;
-  private readonly silenceFramesToEnd = 10;
+  private readonly silenceDurationMs: number;
 
-  constructor(callbacks: LiveAudioEngineCallbacks) {
+  constructor(callbacks: LiveAudioEngineCallbacks, options?: LiveAudioEngineOptions) {
     this.callbacks = callbacks;
+    const rawSilence = options?.silenceDurationMs ?? DEFAULT_LIVE_SILENCE_DURATION_MS;
+    this.silenceDurationMs = Math.max(500, Math.min(5000, Math.round(rawSilence)));
   }
 
   async start(): Promise<void> {
@@ -168,7 +175,8 @@ export class AuraV2LiveAudioEngine {
       const channelData = event.inputBuffer.getChannelData(0);
       const rms = computeFloat32Rms(channelData);
       this.micLevel = Math.min(1, rms * 6.5);
-      this.evaluateVad(rms);
+      const frameDurationMs = (channelData.length / (ctx.sampleRate || 48000)) * 1000;
+      this.evaluateVad(rms, frameDurationMs);
 
       const pcm16 = downsampleFloat32ToInt16Pcm(channelData, ctx.sampleRate, LIVE_INPUT_SAMPLE_RATE);
       if (pcm16.length > 0) {
@@ -191,10 +199,11 @@ export class AuraV2LiveAudioEngine {
     this.startTelemetryLoop();
   }
 
-  private evaluateVad(rms: number): void {
+  private evaluateVad(rms: number, frameDurationMs = 42.67): void {
     if (rms >= this.speechThreshold) {
       this.voiceFrames += 1;
-      this.silenceFrames = 0;
+      // Cancela de inmediato cualquier cierre pendiente si el estudiante retoma la palabra.
+      this.silenceElapsedMs = 0;
       if (!this.userSpeaking && this.voiceFrames >= 2) {
         this.userSpeaking = true;
         this.callbacks.onUserSpeechStart();
@@ -208,10 +217,10 @@ export class AuraV2LiveAudioEngine {
 
     this.voiceFrames = 0;
     if (this.userSpeaking) {
-      this.silenceFrames += 1;
-      if (this.silenceFrames >= this.silenceFramesToEnd) {
+      this.silenceElapsedMs += Math.max(1, frameDurationMs);
+      if (this.silenceElapsedMs >= this.silenceDurationMs) {
         this.userSpeaking = false;
-        this.silenceFrames = 0;
+        this.silenceElapsedMs = 0;
         this.callbacks.onUserSpeechEnd();
       }
     }
@@ -278,7 +287,7 @@ export class AuraV2LiveAudioEngine {
       this.micLevel = 0;
       this.userSpeaking = false;
       this.voiceFrames = 0;
-      this.silenceFrames = 0;
+      this.silenceElapsedMs = 0;
     }
   }
 

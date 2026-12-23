@@ -196,12 +196,28 @@ export async function runLiveLabTests(srcRoot, tempDir) {
   assert.equal(stoppedSources, 2, "Barge-in debe cancelar de inmediato los nodos de audio activos");
   assert.equal(engine.isPlaying(), false);
 
-  // Silencio prolongado -> fin de intervención
+  // Silencio breve (12 frames ~512 ms) NO debe cerrar la intervención con silencio de 1800 ms
   const quietFrame = new Float32Array(2048).fill(0.0);
   for (let i = 0; i < 12; i += 1) {
     audioProcHandler({ inputBuffer: { getChannelData: () => quietFrame } });
   }
-  assert.equal(speechEnds, 1);
+  assert.equal(speechEnds, 0, "Una pausa breve de ~512 ms no debe cerrar el turno");
+
+  // Pausa más larga (~853 ms) seguida de voz debe cancelar el cierre pendiente
+  for (let i = 0; i < 8; i += 1) {
+    audioProcHandler({ inputBuffer: { getChannelData: () => quietFrame } });
+  }
+  audioProcHandler({ inputBuffer: { getChannelData: () => loudFrame } });
+  for (let i = 0; i < 20; i += 1) {
+    audioProcHandler({ inputBuffer: { getChannelData: () => quietFrame } });
+  }
+  assert.equal(speechEnds, 0, "Retomar la palabra debe cancelar el contador de silencio");
+
+  // Silencio sostenido >= 1800 ms (~44 frames a 48 kHz) sí debe disparar fin de intervención
+  for (let i = 0; i < 25; i += 1) {
+    audioProcHandler({ inputBuffer: { getChannelData: () => quietFrame } });
+  }
+  assert.equal(speechEnds, 1, "El silencio sostenido >= 1800 ms debe disparar onUserSpeechEnd");
 
   engine.dispose();
   assert.equal(trackStopped, 1);

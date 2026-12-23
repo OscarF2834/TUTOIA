@@ -35,6 +35,7 @@ interface BackendLiveStatusRaw {
   language: string;
   ws_path: string;
   max_duration_seconds?: number;
+  silence_duration_ms?: number;
   api_key_configured: boolean;
 }
 
@@ -147,6 +148,7 @@ export async function fetchAuraV2LiveStatus(): Promise<AuraV2LiveBackendStatus> 
     language: raw.language,
     wsPath: raw.ws_path,
     maxDurationSeconds: Number(raw.max_duration_seconds ?? 180),
+    silenceDurationMs: Number(raw.silence_duration_ms ?? 1800),
     apiKeyConfigured: raw.api_key_configured,
   };
 }
@@ -339,6 +341,12 @@ export class AuraV2LiveWsClient {
   sendUserTurnEnd(): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "user_turn_end" }));
+    }
+  }
+
+  sendAudioStreamEnd(): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "audio_stream_end" }));
     }
   }
 

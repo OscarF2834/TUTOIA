@@ -69,6 +69,7 @@ class AuraV2LiveConnectConfig:
     thinking_level: str = "MINIMAL"
     system_instruction: str = ""
     max_duration_seconds: int = 300
+    silence_duration_ms: int = 1800
     kickoff_prompt: str | None = None
     context_prep_ms: int | None = None
     academic_session_id: str | None = None

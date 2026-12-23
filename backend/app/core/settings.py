@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     V2_LIVE_LANGUAGE: str = "es-CO"
     V2_LIVE_THINKING_LEVEL: str = "MINIMAL"
     V2_LIVE_MAX_DURATION_SECONDS: int = Field(default=300, ge=30, le=1800)
+    V2_LIVE_SILENCE_DURATION_MS: int = Field(default=1800, ge=500, le=5000)
 
     @field_validator("DATABASE_URL")
     @classmethod

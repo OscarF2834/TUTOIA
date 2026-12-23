@@ -19,6 +19,7 @@ from app.application.use_cases.ingest_and_analyze_fdc import IngestAndAnalyzeFdc
 from app.application.use_cases.list_defense_history import ListDefenseHistoryUseCase
 from app.application.use_cases.prepare_v2_live_context import (
     PrepareV2LiveAcademicContextUseCase,
+    PrepareV2LiveCompletedContextUseCase,
     PrepareV2LiveDocumentContextUseCase,
 )
 from app.application.use_cases.record_human_evaluation import RecordHumanEvaluationUseCase
@@ -302,6 +303,17 @@ class Container:
             project_repo=SqlAlchemyProjectRepository(session),
             document_repo=SqlAlchemyFdcDocumentRepository(session),
             analysis_repo=SqlAlchemyFdcAnalysisRepository(session),
+        )
+
+    def prepare_v2_live_completed_context_uc(
+        self,
+        session: Session,
+    ) -> PrepareV2LiveCompletedContextUseCase:
+        """Construye el caso de uso de solo lectura para cierre de sustentación V2 en Live."""
+        return PrepareV2LiveCompletedContextUseCase(
+            project_repo=SqlAlchemyProjectRepository(session),
+            document_repo=SqlAlchemyFdcDocumentRepository(session),
+            defense_repo=SqlAlchemyDefenseRepository(session),
         )
 
     def aura_v2_session_facade(self, session: Session) -> AuraV2SessionFacade:

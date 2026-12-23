@@ -1,17 +1,22 @@
 import { AlertCircle, ArrowLeft, CheckCircle2, FileText, RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { AuraV2SelectedDocument, AuraV2Stage } from "@/domain/models/auraV2";
+import type { AuraV2LiveSubtitleView } from "@/domain/models/auraV2Live";
 import { AURA_V2_STATIC_SCRIPTS } from "@/domain/rules/auraV2Scripts";
 import {
   ALLOWED_FDC_EXTENSIONS,
   formatFileSize,
   MAX_FDC_FILE_SIZE_MB,
 } from "@/domain/rules/fdcFileRules";
+import { AuraV2LiveSubtitleBox } from "@/presentation/components/features/v2/AuraV2LiveSubtitleBox";
 
 export interface AuraV2UploadStageProps {
   stage: AuraV2Stage;
   selectedDocument: AuraV2SelectedDocument | null;
   lastNotice: string | null;
+  isLiveActive?: boolean;
+  isAuraSpeaking?: boolean;
+  liveSubtitle?: AuraV2LiveSubtitleView;
   onFileChosen: (file: File) => void;
   onClearFile: () => void;
   onPrepareAnalysis: () => void;
@@ -22,6 +27,9 @@ export function AuraV2UploadStage({
   stage,
   selectedDocument,
   lastNotice,
+  isLiveActive = false,
+  isAuraSpeaking = false,
+  liveSubtitle,
   onFileChosen,
   onClearFile,
   onPrepareAnalysis,
@@ -56,9 +64,19 @@ export function AuraV2UploadStage({
       aria-label="Carga de documento F-DC-125"
       className="mt-4 flex w-full max-w-xl flex-col items-center gap-3 text-center transition-all duration-300"
     >
-      <p className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-5 py-3 text-sm leading-relaxed text-slate-200 backdrop-blur-md">
-        {AURA_V2_STATIC_SCRIPTS.REQUEST_FDC_125}
-      </p>
+      {isLiveActive ? (
+        <AuraV2LiveSubtitleBox
+          text={liveSubtitle?.auraText ?? null}
+          isSpeaking={isAuraSpeaking}
+          interrupted={liveSubtitle?.auraInterrupted}
+          fallbackPlaceholder="Sube tu informe final F-DC-125 en formato PDF o DOCX."
+          compact
+        />
+      ) : (
+        <p className="rounded-2xl border border-slate-800/90 bg-slate-900/60 px-5 py-3 text-sm leading-relaxed text-slate-200 backdrop-blur-md">
+          {AURA_V2_STATIC_SCRIPTS.REQUEST_FDC_125}
+        </p>
+      )}
 
       <input
         ref={inputRef}

@@ -23,13 +23,25 @@ export type AuraV2LiveNativeStage =
   | "ANALYZING"
   | "SUMMARY"
   | "CONFIRMATION"
-  | "DEFENSE_QUESTION";
+  | "DEFENSE_QUESTION"
+  | "DEFENSE_EVALUATING"
+  | "DEFENSE_COMPLETED";
 
 export type AuraV2LiveUserIntent =
   | "CONFIRM_READY"
   | "REQUEST_MORE_TIME"
   | "REPEAT_INSTRUCTION"
-  | "REQUEST_CLARIFICATION";
+  | "REQUEST_CLARIFICATION"
+  | "FINISH_ANSWER"
+  | "CONFIRM_SUBMIT";
+
+export interface AuraV2LiveSubtitleView {
+  readonly auraText: string | null;
+  readonly auraIsFinal: boolean;
+  readonly auraInterrupted: boolean;
+  readonly userText: string | null;
+  readonly userIsFinal: boolean;
+}
 
 export interface AuraV2LiveBackendStatus {
   readonly enabled: boolean;
@@ -41,6 +53,7 @@ export interface AuraV2LiveBackendStatus {
   readonly language: string;
   readonly wsPath: string;
   readonly maxDurationSeconds: number;
+  readonly silenceDurationMs?: number;
   readonly apiKeyConfigured: boolean;
 }
 

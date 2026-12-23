@@ -836,3 +836,272 @@ def test_native_live_context_update_fallback_and_session_expiration(tmp_path: Pa
 
     emitted = asyncio.run(_run_expire())
     assert any(m.get("type") == "session_expired" and m.get("reason") == "MAX_DURATION_REACHED" for m in emitted)
+
+
+def test_live_vad_pause_tolerance_config_and_stream_continuity(tmp_path: Path) -> None:
+    from app.application.use_cases.aura_v2_live_bridge import AuraV2LiveBridge
+    from app.domain.strategies.aura_v2_live_policy import classify_v2_live_user_intent
+
+    # 1) Setting por defecto y exposición en /status
+    assert Settings.model_fields["V2_LIVE_SILENCE_DURATION_MS"].default == 1800
+    _, client, _ = _build_live_test_app(
+        tmp_path,
+        live_enabled=True,
+        native_enabled=True,
+        use_mock=True,
+        gateway=MockV2LiveGatewayAdapter(),
+    )
+    status_body = client.get("/api/v2/aura/live/status").json()
+    assert status_body["silence_duration_ms"] == 1800
+
+    # 2) LiveConnectConfig usa END_SENSITIVITY_LOW + silence_duration_ms=1800 + prefix_padding_ms=300
+    cfg = AuraV2LiveConnectConfig(
+        model="gemini-live-1",
+        voice="Fola",
+        silence_duration_ms=1800,
+        system_instruction="Instrucciones de prueba.",
+    )
+    sdk_cfg = GeminiV2LiveGatewayAdapter.build_live_connect_config(cfg)
+    dumped = sdk_cfg.model_dump(exclude_none=True)
+    aad = dumped["realtime_input_config"]["automatic_activity_detection"]
+    assert aad["disabled"] is False
+    assert aad["end_of_speech_sensitivity"] == "END_SENSITIVITY_LOW"
+    assert aad["silence_duration_ms"] == 1800
+    assert aad["prefix_padding_ms"] == 300
+
+    # 3) user_turn_end NO debe invocar send_audio_stream_end(); audio_stream_end explícito SÍ
+    stream_ends = 0
+
+    class _CountingSession(MockV2LiveSession):
+        async def send_audio_stream_end(self) -> None:
+            nonlocal stream_ends
+            stream_ends += 1
+
+    async def _run_bridge_check():
+        dummy_sess = _CountingSession(model_used="mock:gemini-live-1")
+        bridge = AuraV2LiveBridge(
+            gateway=MockV2LiveGatewayAdapter(),
+            config=AuraV2LiveConnectConfig(model="gemini-live-1", voice="Fola", silence_duration_ms=1800),
+        )
+        sent: list[dict] = []
+
+        class _FakeWs:
+            async def send_json(self, data: dict) -> None:
+                sent.append(data)
+
+        await bridge._handle_client_json({"type": "user_turn_end"}, dummy_sess, _FakeWs())  # type: ignore[arg-type]
+        assert stream_ends == 0
+        await bridge._handle_client_json({"type": "audio_stream_end"}, dummy_sess, _FakeWs())  # type: ignore[arg-type]
+        assert stream_ends == 1
+        await dummy_sess.close()
+
+    asyncio.run(_run_bridge_check())
+
+    # 4) Intenciones en DEFENSE_QUESTION
+    assert classify_v2_live_user_intent("¿Me repites la pregunta?", "DEFENSE_QUESTION") == "REPEAT_INSTRUCTION"
+    assert classify_v2_live_user_intent("¿A qué te refieres con alcance?", "DEFENSE_QUESTION") == "REQUEST_CLARIFICATION"
+    assert classify_v2_live_user_intent("Déjame pensar un segundo", "DEFENSE_QUESTION") == "REQUEST_MORE_TIME"
+    assert classify_v2_live_user_intent("Esa es mi respuesta, ya terminé", "DEFENSE_QUESTION") == "FINISH_ANSWER"
+
+
+def test_live_input_transcription_empty_finished_flushes_buffered_intent() -> None:
+    async def _run():
+        class _FragmentedInputSdk:
+            def __init__(self) -> None:
+                self._done = False
+
+            async def receive(self):
+                if self._done:
+                    return
+                self._done = True
+                yield SimpleNamespace(
+                    usage_metadata=None,
+                    go_away=None,
+                    server_content=SimpleNamespace(
+                        interrupted=False,
+                        interim_input_transcription=None,
+                        input_transcription=SimpleNamespace(text="Usamos FastAPI y", finished=False),
+                        output_transcription=None,
+                        model_turn=None,
+                        turn_complete=False,
+                        generation_complete=False,
+                        interaction_status=None,
+                    ),
+                )
+                yield SimpleNamespace(
+                    usage_metadata=None,
+                    go_away=None,
+                    server_content=SimpleNamespace(
+                        interrupted=False,
+                        interim_input_transcription=None,
+                        input_transcription=SimpleNamespace(text="esa es mi respuesta", finished=False),
+                        output_transcription=None,
+                        model_turn=None,
+                        turn_complete=False,
+                        generation_complete=False,
+                        interaction_status=None,
+                    ),
+                )
+                yield SimpleNamespace(
+                    usage_metadata=None,
+                    go_away=None,
+                    server_content=SimpleNamespace(
+                        interrupted=False,
+                        interim_input_transcription=None,
+                        input_transcription=SimpleNamespace(text="", finished=True),
+                        output_transcription=None,
+                        model_turn=None,
+                        turn_complete=False,
+                        generation_complete=False,
+                        interaction_status=None,
+                    ),
+                )
+
+            async def close(self) -> None:
+                return None
+
+        session = GeminiV2LiveSession(_FragmentedInputSdk(), model_used="gemini-live-1")
+        events = [e async for e in session.receive_events()]
+        assert len(events) == 3
+        assert events[2].type == "input_transcript"
+        assert events[2].is_final is True
+        assert events[2].text == ""
+
+    asyncio.run(_run())
+
+
+def test_live_full_three_question_defense_with_followup_idempotency_and_completion(tmp_path: Path) -> None:
+    captured_sessions: list[MockV2LiveSession] = []
+
+    class _CapturingLiveGateway:
+        @asynccontextmanager
+        async def connect(self, config: AuraV2LiveConnectConfig):
+            sess = MockV2LiveSession(model_used=f"mock:{config.model}")
+            captured_sessions.append(sess)
+            try:
+                yield sess
+            finally:
+                await sess.close()
+
+    _, client, container = _build_live_test_app(
+        tmp_path,
+        live_enabled=True,
+        native_enabled=True,
+        use_mock=True,
+        gateway=_CapturingLiveGateway(),
+    )
+    sid, _ = _seed_academic_session(
+        container,
+        experience_version="v2",
+        state=DefenseStateStatus.LISTENING_STUDENT,
+        current_question_index=0,
+        with_history=False,
+    )
+
+    def _recv_until(ws, target_type: str, limit: int = 20) -> dict:
+        for _ in range(limit):
+            msg = ws.receive_json()
+            if msg["type"] == target_type:
+                return msg
+        raise AssertionError(f"No se recibió evento '{target_type}' en {limit} mensajes")
+
+    # Configurar dialog fake para pedir follow-up en Q1 inicial (weak_first_turn=True)
+    container.v2_dialog_adapter.weak_first_turn = True
+
+    with client.websocket_connect("/api/v2/aura/live/ws") as ws:
+        ws.send_json(
+            {
+                "type": "start",
+                "mode": "native",
+                "stage": "DEFENSE_QUESTION",
+                "session_id": sid,
+                "trigger_prompt": False,
+            }
+        )
+        ready = ws.receive_json()
+        assert ready["type"] == "ready"
+        assert ready["silence_duration_ms"] == 1800
+
+        # DEFENSE_COMPLETED debe rechazar sesión aún no finalizada
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_COMPLETED", "session_id": sid})
+        assert _recv_until(ws, "error")["code"] == "DEFENSE_INVALID_STATE_TRANSITION"
+
+        # Q1 -> FOLLOW_UP
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_EVALUATING", "session_id": sid, "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "DEFENSE_EVALUATING"
+        r1 = client.post(
+            f"/api/v2/aura/sessions/{sid}/turns",
+            json={
+                "question_index": 0,
+                "is_follow_up": False,
+                "transcript_text": "Abordamos las demoras de revisión manual en el laboratorio UTS.",
+                "input_mode": "AUDIO",
+                "idempotency_key": "live-q0-key-1",
+            },
+        )
+        assert r1.status_code in (200, 201)
+        d1 = r1.json()
+        assert d1["decision"] == "FOLLOW_UP"
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_QUESTION", "session_id": sid, "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "DEFENSE_QUESTION"
+        # Contrapregunta + reintento idempotente
+        fu_payload = {
+            "question_index": 0,
+            "is_follow_up": True,
+            "transcript_text": "Validamos tiempos con diez estudiantes reales en sesiones piloto.",
+            "input_mode": "AUDIO",
+            "idempotency_key": "live-q0-fu-key-1",
+        }
+        r1b = client.post(f"/api/v2/aura/sessions/{sid}/turns", json=fu_payload)
+        assert r1b.status_code in (200, 201)
+        r1b_retry = client.post(f"/api/v2/aura/sessions/{sid}/turns", json=fu_payload)
+        assert r1b_retry.status_code == 200
+        assert r1b_retry.json()["idempotent_reused"] is True
+        assert r1b.json()["decision"] == "NEXT_QUESTION"
+
+        # Q2 -> NEXT_QUESTION
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_QUESTION", "session_id": sid, "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "DEFENSE_QUESTION"
+        r2 = client.post(
+            f"/api/v2/aura/sessions/{sid}/turns",
+            json={
+                "question_index": 1,
+                "is_follow_up": False,
+                "transcript_text": "Aplicamos arquitectura limpia con FastAPI, SQLite y pruebas automatizadas.",
+                "input_mode": "AUDIO",
+                "idempotency_key": "live-q1-key-1",
+            },
+        )
+        assert r2.status_code in (200, 201)
+        assert r2.json()["decision"] == "NEXT_QUESTION"
+
+        # Q3 -> COMPLETED
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_QUESTION", "session_id": sid, "trigger_prompt": False})
+        assert _recv_until(ws, "stage_updated")["stage"] == "DEFENSE_QUESTION"
+        r3 = client.post(
+            f"/api/v2/aura/sessions/{sid}/turns",
+            json={
+                "question_index": 2,
+                "is_follow_up": False,
+                "transcript_text": "Los resultados mostraron mayor consistencia y menor tiempo de preparación.",
+                "input_mode": "AUDIO",
+                "idempotency_key": "live-q2-key-1",
+            },
+        )
+        assert r3.status_code in (200, 201)
+        assert r3.json()["decision"] == "COMPLETED"
+        assert r3.json()["state"] == "COMPLETED"
+
+        # DEFENSE_COMPLETED ahora debe cargar el cierre oficial en solo lectura
+        ws.send_json({"type": "update_stage", "stage": "DEFENSE_COMPLETED", "session_id": sid, "trigger_prompt": False})
+        upd_done = _recv_until(ws, "stage_updated")
+        assert upd_done["stage"] == "DEFENSE_COMPLETED"
+
+        ws.send_json({"type": "stop"})
+
+    assert len(captured_sessions) == 1
+    closing_instruction = captured_sessions[0].context_updates[-1]
+    assert "<DATOS_CIERRE_SUSTENTACION>" in closing_instruction
+    assert "NO inventes puntajes numéricos" in closing_instruction
+    assert "RACIONAL_SECRETO" not in closing_instruction
+

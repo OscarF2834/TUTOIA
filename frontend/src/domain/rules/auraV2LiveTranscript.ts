@@ -1,3 +1,8 @@
+import type {
+  AuraV2LiveSubtitleView,
+  AuraV2LiveTranscriptEntry,
+} from "@/domain/models/auraV2Live";
+
 export type LiveTranscriptMode = "delta" | "revision" | "final";
 
 const NO_SPACE_BEFORE_RE = /^[,.;:!?)}\]]/;
@@ -54,4 +59,30 @@ export function mergeIncrementalTranscript(
 
   // Verificar si es una continuación de palabra o una palabra nueva.
   return `${prevTrim} ${nextTrim}`;
+}
+
+/** Selecciona el último subtítulo visible de AURA y del estudiante desde el índice de la etapa. */
+export function selectLatestLiveSubtitles(
+  entries: readonly AuraV2LiveTranscriptEntry[],
+  startIndex = 0,
+): AuraV2LiveSubtitleView {
+  let auraText: string | null = null;
+  let auraIsFinal = false;
+  let auraInterrupted = false;
+  let userText: string | null = null;
+  let userIsFinal = false;
+  const safeStart = Math.max(0, Math.min(startIndex, entries.length));
+  for (let i = safeStart; i < entries.length; i += 1) {
+    const item = entries[i];
+    if (!item.text.trim()) continue;
+    if (item.speaker === "aura") {
+      auraText = item.text;
+      auraIsFinal = item.isFinal;
+      auraInterrupted = Boolean(item.interrupted);
+    } else if (item.speaker === "user") {
+      userText = item.text;
+      userIsFinal = item.isFinal;
+    }
+  }
+  return { auraText, auraIsFinal, auraInterrupted, userText, userIsFinal };
 }

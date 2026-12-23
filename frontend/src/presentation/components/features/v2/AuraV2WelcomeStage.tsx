@@ -1,13 +1,18 @@
 import { ArrowRight, FileText, Play } from "lucide-react";
 import type { AuraV2Stage } from "@/domain/models/auraV2";
+import type { AuraV2LiveSubtitleView } from "@/domain/models/auraV2Live";
 import { AURA_V2_STATIC_SCRIPTS } from "@/domain/rules/auraV2Scripts";
+import { AuraV2LiveSubtitleBox } from "@/presentation/components/features/v2/AuraV2LiveSubtitleBox";
 
 export interface AuraV2WelcomeStageProps {
   stage: AuraV2Stage;
   canContinue: boolean;
   lastNotice: string | null;
   isNativeLiveAvailable?: boolean;
+  isLiveActive?: boolean;
   isLiveConnecting?: boolean;
+  isAuraSpeaking?: boolean;
+  liveSubtitle?: AuraV2LiveSubtitleView;
   onActivateVoice: () => void;
   onContinue: () => void;
   onBackToWelcome: () => void;
@@ -18,7 +23,10 @@ export function AuraV2WelcomeStage({
   canContinue,
   lastNotice,
   isNativeLiveAvailable = false,
+  isLiveActive = false,
   isLiveConnecting = false,
+  isAuraSpeaking = false,
+  liveSubtitle,
   onActivateVoice,
   onContinue,
   onBackToWelcome,
@@ -56,9 +64,24 @@ export function AuraV2WelcomeStage({
       aria-label="Presentación de AURA"
       className="mt-4 flex w-full max-w-2xl flex-col items-center text-center"
     >
-      <p className="max-w-xl rounded-2xl border border-slate-800/90 bg-slate-900/60 px-5 py-3 text-sm leading-relaxed text-slate-200 backdrop-blur-md sm:text-base">
-        {AURA_V2_STATIC_SCRIPTS.WELCOME_INTRO}
-      </p>
+      {isLiveActive || isLiveConnecting ? (
+        <div className="w-full max-w-xl">
+          <AuraV2LiveSubtitleBox
+            text={liveSubtitle?.auraText ?? null}
+            isSpeaking={isAuraSpeaking}
+            interrupted={liveSubtitle?.auraInterrupted}
+            fallbackPlaceholder={
+              isLiveConnecting
+                ? "Conectando con AURA Live…"
+                : "Escuchando el saludo inicial de AURA…"
+            }
+          />
+        </div>
+      ) : (
+        <p className="max-w-xl rounded-2xl border border-slate-800/90 bg-slate-900/60 px-5 py-3 text-sm leading-relaxed text-slate-200 backdrop-blur-md sm:text-base">
+          {AURA_V2_STATIC_SCRIPTS.WELCOME_INTRO}
+        </p>
+      )}
 
       {stage === "WELCOME_PREPARING_SPEECH" && (
         <p className="mt-2 text-xs tracking-wide text-cyan-300" aria-live="polite">

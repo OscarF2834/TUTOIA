@@ -1,7 +1,9 @@
 import { CheckCircle2, Clock, Mic, MicOff, RotateCcw, Upload } from "lucide-react";
 import type { AuraV2Stage, ReadyMicStatus } from "@/domain/models/auraV2";
+import type { AuraV2LiveSubtitleView } from "@/domain/models/auraV2Live";
 import type { FdcDocumentResult } from "@/domain/models/fdc";
 import { getAuraV2FallbackText } from "@/domain/rules/auraV2Scripts";
+import { AuraV2LiveSubtitleBox } from "@/presentation/components/features/v2/AuraV2LiveSubtitleBox";
 
 export interface AuraV2ReadyStageProps {
   stage: AuraV2Stage;
@@ -12,6 +14,8 @@ export interface AuraV2ReadyStageProps {
   interimTranscript: string;
   isSpeakingPrompt: boolean;
   isLiveActive?: boolean;
+  isAuraSpeaking?: boolean;
+  liveSubtitle?: AuraV2LiveSubtitleView;
   lastNotice: string | null;
   onConfirmReady: () => void;
   onNeedMoreTime: () => void;
@@ -41,6 +45,8 @@ export function AuraV2ReadyStage({
   interimTranscript,
   isSpeakingPrompt,
   isLiveActive = false,
+  isAuraSpeaking = false,
+  liveSubtitle,
   lastNotice,
   onConfirmReady,
   onNeedMoreTime,
@@ -102,7 +108,17 @@ export function AuraV2ReadyStage({
   return (
     <section className="mx-auto flex w-full max-w-2xl flex-col items-center gap-4 text-center">
       <div className="w-full rounded-2xl border border-cyan-400/20 bg-slate-900/55 px-6 py-4 backdrop-blur-md">
-        <p className="text-sm leading-relaxed text-slate-100 md:text-base">{promptText}</p>
+        {isLiveActive ? (
+          <AuraV2LiveSubtitleBox
+            text={liveSubtitle?.auraText ?? null}
+            isSpeaking={isAuraSpeaking}
+            interrupted={liveSubtitle?.auraInterrupted}
+            fallbackPlaceholder="AURA te preguntará si estás listo para iniciar la sustentación…"
+            compact
+          />
+        ) : (
+          <p className="text-sm leading-relaxed text-slate-100 md:text-base">{promptText}</p>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-300/85">
           <span
@@ -127,8 +143,10 @@ export function AuraV2ReadyStage({
           </span>
         </div>
 
-        {interimTranscript && (
-          <p className="mt-2 text-xs italic text-cyan-200/85">“{interimTranscript}”</p>
+        {(isLiveActive ? liveSubtitle?.userText : interimTranscript) && (
+          <p className="mt-2 text-xs italic text-cyan-200/85">
+            “{isLiveActive ? liveSubtitle?.userText : interimTranscript}”
+          </p>
         )}
 
         {lastNotice && (

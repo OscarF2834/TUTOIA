@@ -21,6 +21,7 @@ from app.domain.ports.repositories import (
 )
 from app.domain.strategies.aura_v2_live_policy import (
     AuraV2LiveAcademicContext,
+    AuraV2LiveCompletedContext,
     AuraV2LiveDocumentContext,
     AuraV2LiveTurnSnippet,
 )
@@ -205,6 +206,59 @@ class PrepareV2LiveDocumentContextUseCase:
             "Contexto documental Live preparado | document_id=%s | gaps=%d | prep_ms=%d",
             document.id,
             len(analysis.detected_gaps),
+            prep_ms,
+        )
+        return ctx
+
+
+class PrepareV2LiveCompletedContextUseCase:
+    """Valida una sesión V2 finalizada y construye su contexto de cierre en solo lectura."""
+
+    def __init__(
+        self,
+        project_repo: ProjectRepositoryPort,
+        document_repo: FdcDocumentRepositoryPort,
+        defense_repo: DefenseSessionRepositoryPort,
+    ) -> None:
+        self._project_repo = project_repo
+        self._document_repo = document_repo
+        self._defense_repo = defense_repo
+
+    def execute(self, session_id: UUID) -> AuraV2LiveCompletedContext:
+        """Retorna el mensaje de cierre oficial persistido sin exponer racionales internos."""
+        started = time.perf_counter()
+        session = self._defense_repo.get_session(session_id)
+        if session is None or session.experience_version != V2_EXPERIENCE_VERSION:
+            raise DefenseSessionNotFoundError(
+                message=f"No existe una sesión académica V2 autorizada con id '{session_id}'.",
+                context={"session_id": str(session_id)},
+            )
+        if session.state != DefenseStateStatus.COMPLETED or session.final_summary is None:
+            raise InvalidDefenseStateTransitionError(
+                message="La sesión académica V2 aún no ha finalizado.",
+                context={"session_id": str(session_id), "state": session.state.value},
+            )
+        document = self._document_repo.get(session.fdc_document_id)
+        project = self._project_repo.get(document.project_id) if document is not None else None
+        if document is None or project is None:
+            raise FdcDocumentNotFoundError(
+                message="No se encontró el proyecto asociado a la sesión finalizada.",
+                context={"document_id": str(session.fdc_document_id)},
+            )
+        prep_ms = max(0, int((time.perf_counter() - started) * 1000))
+        ctx = AuraV2LiveCompletedContext(
+            session_id=session.id,
+            project_title=project.title,
+            authors_greeting=project.formatted_authors_greeting(),
+            is_team=project.is_team(),
+            verdict=session.final_summary.verdict.value,
+            closing_message=session.final_summary.closing_message,
+            prep_latency_ms=prep_ms,
+        )
+        logger.info(
+            "Contexto de cierre Live preparado | session_id=%s | verdict=%s | prep_ms=%d",
+            session.id,
+            ctx.verdict,
             prep_ms,
         )
         return ctx
